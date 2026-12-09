@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<style>
+  :root {
+    --text: rgba(255,255,255,.94); --muted: rgba(255,255,255,.55); --faint: rgba(255,255,255,.09);
+    --card: rgba(255,255,255,.06); --line: rgba(255,255,255,.08);
+    --cpu1:#38bdf8; --cpu2:#818cf8; --mem1:#c084fc; --mem2:#f472b6; --bat1:#4ade80; --bat2:#22d3ee;
+    --down:#38bdf8; --up:#f472b6; --warn:#fbbf24; --bad:#f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--text); font: 12px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; cursor: default; user-select: none; }
+  body.demo { background: radial-gradient(circle at 20% 10%, #3b4a7a, #141827 60%); min-height: 100vh; }
+  .panel { padding: 14px 14px 12px; display: grid; gap: 8px; }
+  body.demo .panel { width: 340px; margin: 20px auto; border-radius: 22px; background: rgba(30,32,44,.72); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  header { display: flex; align-items: flex-start; gap: 10px; padding: 0 2px 2px; }
+  header .who { flex: 1; min-width: 0; }
+  header h1 { font: 600 15px/1.2 ui-rounded, -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.01em; }
+  header p { color: var(--muted); font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .clock { text-align: right; }
+  header .clock b { font: 600 20px/1 ui-rounded, -apple-system, sans-serif; letter-spacing: -.02em; display: block; }
+  header .clock span { color: var(--muted); font-size: 10.5px; }
+
+  .rings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .ring { display: grid; justify-items: center; gap: 3px; padding: 8px 4px 7px; background: var(--card); border-radius: 16px; }
+  .ring svg { width: 62px; height: 62px; transform: rotate(-90deg); }
+  .ring .track { stroke: var(--faint); }
+  .ring .val { stroke-linecap: round; }
+  .ring .mid { position: relative; }
+  .ring .mid div { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+  .ring .mid b { font: 650 15px/1 ui-rounded, -apple-system, sans-serif; }
+  .ring .mid small { font-size: 9px; color: var(--muted); font-weight: 500; }
+  .ring .lbl { font-weight: 600; font-size: 11.5px; }
+  .ring .sub { font-size: 10px; color: var(--muted); text-align: center; white-space: nowrap; }
+
+  .card { background: var(--card); border-radius: 14px; padding: 9px 12px; }
+  .card h2 { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 5px; }
+  .card h2 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .spark { width: 100%; height: 34px; display: block; }
+  .legend { display: flex; gap: 12px; margin-top: 4px; color: var(--muted); font-size: 10.5px; }
+  .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+  .legend b { color: var(--text); font-weight: 600; }
+
+  .rates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+  .rate b { font: 650 16px/1.1 ui-rounded, -apple-system, sans-serif; }
+  .rate span { color: var(--muted); font-size: 10.5px; }
+  .rate .arrow { font-weight: 700; margin-right: 3px; }
+
+  .disk + .disk { margin-top: 6px; }
+  .disk .top { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .disk .top span { color: var(--muted); }
+  .bar { height: 6px; background: var(--faint); border-radius: 3px; overflow: hidden; }
+  .bar > div { height: 100%; border-radius: 3px; }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; text-align: center; }
+  .stats b { display: block; font: 650 14px/1.2 ui-rounded, -apple-system, sans-serif; }
+  .stats span { color: var(--muted); font-size: 10px; }
+
+  .procs { list-style: none; display: grid; gap: 3px; }
+  .procs li { display: grid; grid-template-columns: 1fr 52px 42px; gap: 8px; align-items: center; }
+  .procs .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .procs .m { color: var(--muted); text-align: right; font-size: 10.5px; }
+  .procs .c { text-align: right; font-weight: 600; }
+  .procs .pb { grid-column: 1 / -1; height: 2px; background: var(--faint); border-radius: 1px; margin-top: -3px; }
+  .procs .pb div { height: 100%; background: linear-gradient(90deg, var(--cpu1), var(--cpu2)); border-radius: 1px; }
+
+  .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .pill { font-size: 10px; padding: 1px 7px; border-radius: 9px; background: var(--faint); color: var(--text); font-weight: 600; }
+  .pill.ok { background: rgba(74,222,128,.18); color: #86efac; }
+  .pill.warn { background: rgba(251,191,36,.18); }
+  .pill.bad { background: rgba(248,113,113,.2); }
+  .loading { opacity: .45; }
+</style>
+</head>
+<body>
+<div class="panel loading" id="panel">
+  <header>
+    <div class="who"><h1 id="name">This Mac</h1><p id="about">Collecting stats…</p></div>
+    <div class="clock"><b id="time" class="num">--:--</b><span id="date"></span></div>
+  </header>
+
+  <div class="rings">
+    <div class="ring" id="rCpu"></div>
+    <div class="ring" id="rMem"></div>
+    <div class="ring" id="rBat"></div>
+  </div>
+
+  <section class="card">
+    <h2>Processor <span class="r num" id="load"></span></h2>
+    <svg class="spark" id="cpuSpark" viewBox="0 0 300 44" preserveAspectRatio="none"></svg>
+    <div class="legend"><span><i style="background:var(--cpu1)"></i>User <b class="num" id="cUser">0%</b></span><span><i style="background:var(--cpu2)"></i>System <b class="num" id="cSys">0%</b></span><span id="therm"></span></div>
+  </section>
+
+  <section class="card">
+    <h2>Network <span class="r num" id="ip"></span></h2>
+    <div class="rates">
+      <div class="rate"><b class="num"><span class="arrow" style="color:var(--down)">↓</span><span id="rx">0 KB/s</span></b><br><span>Download · <span class="num" id="rxTot"></span> total</span></div>
+      <div class="rate"><b class="num"><span class="arrow" style="color:var(--up)">↑</span><span id="tx">0 KB/s</span></b><br><span>Upload · <span class="num" id="txTot"></span> total</span></div>
+    </div>
+    <svg class="spark" id="netSpark" viewBox="0 0 300 44" preserveAspectRatio="none" style="height:26px"></svg>
+  </section>
+
+  <section class="card"><h2>Storage</h2><div id="disks"></div></section>
+
+  <section class="card">
+    <h2>Battery <span class="r" id="batState"></span></h2>
+    <div class="stats">
+      <div><b class="num" id="bHealth">–</b><span>Health</span></div>
+      <div><b class="num" id="bCycles">–</b><span>Cycles</span></div>
+      <div><b class="num" id="bTemp">–</b><span>Temp</span></div>
+      <div><b class="num" id="bSwap">–</b><span>Swap used</span></div>
+    </div>
+  </section>
+
+  <section class="card"><h2>Top processes <span class="r">CPU</span></h2><ul class="procs" id="procs"></ul></section>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const N = 60;                                   // samples kept for the graphs
+const H = { user: [], sys: [], rx: [], tx: [] };
+let slow = {}, lastNet = null;
+
+function bytes(n, d = 1) { if (!isFinite(n)) return '–'; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; } return n.toFixed(i && n < 100 ? d : 0) + ' ' + u[i]; }
+function rate(n) { return bytes(n) + '/s'; }
+function push(a, v) { if (!a.length) for (let i = 0; i < N - 1; i++) a.push(0); a.push(v); if (a.length > N) a.shift(); }
+function sections(raw) { const o = {}; let cur = null; for (const l of raw.split('\n')) { const m = l.match(/^##(\w+)$/); if (m) { cur = o[m[1]] = []; } else if (cur) cur.push(l); } return o; }
+
+// ---------- rings ----------
+const RINGS = {
+  rCpu: { label: 'CPU', g: ['--cpu1', '--cpu2'] },
+  rMem: { label: 'Memory', g: ['--mem1', '--mem2'] },
+  rBat: { label: 'Battery', g: ['--bat1', '--bat2'] },
+};
+const C = 2 * Math.PI * 31;
+for (const [id, r] of Object.entries(RINGS)) {
+  $(id).innerHTML = `<div class="mid"><svg viewBox="0 0 74 74"><defs><linearGradient id="g${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(${r.g[0]})"/><stop offset="1" stop-color="var(${r.g[1]})"/></linearGradient></defs>
+    <circle class="track" cx="37" cy="37" r="31" fill="none" stroke-width="7"/>
+    <circle class="val" cx="37" cy="37" r="31" fill="none" stroke-width="7" stroke="url(#g${id})" stroke-dasharray="${C}" stroke-dashoffset="${C}"/></svg>
+    <div><b class="num">–</b><small></small></div></div><div class="lbl">${r.label}</div><div class="sub num">&nbsp;</div>`;
+}
+function setRing(id, pct, small, sub, color) {
+  const el = $(id), v = Math.max(0, Math.min(100, pct || 0));
+  const key = [Math.round(v), small, sub, color].join("|"); if (el.dataset.k === key) return; el.dataset.k = key;
+  el.querySelector('.val').style.strokeDashoffset = C * (1 - v / 100);
+  el.querySelector('.val').style.stroke = color || '';
+  el.querySelector('b').textContent = isFinite(pct) ? Math.round(v) + '%' : '–';
+  el.querySelector('small').textContent = small || '';
+  el.querySelector('.sub').textContent = sub || ' ';
+}
+
+// ---------- sparklines ----------
+function path(vals, max, w = 300, h = 44, close = true) {
+  if (vals.length < 2) return '';
+  const step = w / (N - 1), off = (N - vals.length) * step;
+  let d = vals.map((v, i) => `${i ? 'L' : 'M'}${(off + i * step).toFixed(1)},${(h - 2 - (Math.min(v, max) / max) * (h - 6)).toFixed(1)}`).join('');
+  return close ? d + `L${w},${h}L${off.toFixed(1)},${h}Z` : d;
+}
+function grad(id, color) { return `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".45"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient>`; }
+function drawCpu() {
+  const tot = H.user.map((u, i) => u + H.sys[i]);
+  $('cpuSpark').innerHTML = `<defs>${grad('gu', 'var(--cpu1)')}${grad('gs', 'var(--cpu2)')}</defs>
+    <path d="${path(tot, 100)}" fill="url(#gu)"/><path d="${path(tot, 100, 300, 44, false)}" fill="none" stroke="var(--cpu1)" stroke-width="1.6"/>
+    <path d="${path(H.sys, 100)}" fill="url(#gs)"/><path d="${path(H.sys, 100, 300, 44, false)}" fill="none" stroke="var(--cpu2)" stroke-width="1.2"/>`;
+}
+function drawNet() {
+  const max = Math.max(50e3, ...H.rx, ...H.tx) * 1.1;
+  $('netSpark').innerHTML = `<defs>${grad('gd', 'var(--down)')}${grad('gup', 'var(--up)')}</defs>
+    <path d="${path(H.rx, max, 300, 34)}" fill="url(#gd)"/><path d="${path(H.rx, max, 300, 34, false)}" fill="none" stroke="var(--down)" stroke-width="1.5"/>
+    <path d="${path(H.tx, max, 300, 34)}" fill="url(#gup)"/><path d="${path(H.tx, max, 300, 34, false)}" fill="none" stroke="var(--up)" stroke-width="1.2"/>`;
+}
+
+// ---------- parsing ----------
+function parseSlow(raw) {
+  const s = sections(raw), o = {};
+  const batt = (s.batt || []).join('\n');
+  o.ac = /AC Power/.test(batt);
+  const bl = (s.batt || []).find(l => /InternalBattery/.test(l)) || '';
+  o.pct = +(bl.match(/(\d+)%/) || [])[1];
+  o.state = (bl.split(';')[1] || '').trim();
+  o.remaining = (bl.match(/(\d+:\d+) remaining/) || [])[1] || '';
+  const io = (s.ioreg || []).join('\n');
+  const k = name => { const m = io.match(new RegExp('"' + name + '" = (\\d+)')); return m ? +m[1] : NaN; };
+  o.cycles = k('CycleCount'); o.max = k('AppleRawMaxCapacity'); o.design = k('DesignCapacity'); o.temp = k('Temperature') / 100;
+  o.limit = +(((s.therm || []).join('\n').match(/CPU_Speed_Limit\s*=\s*(\d+)/) || [])[1] || 100);
+  o.disks = [];
+  for (const l of (s.df || []).slice(1)) {
+    const f = l.trim().split(/\s+/); if (f.length < 9) continue;
+    const mount = f.slice(8).join(' '), total = +f[1] * 1024, free = +f[3] * 1024;
+    if ((mount !== '/' && !mount.startsWith('/Volumes/')) || total < 5e9) continue;
+    o.disks.push({ name: mount === '/' ? 'Macintosh HD' : mount.slice(9), total, free });
+  }
+  o.iface = (((s.route || []).join('\n').match(/interface:\s*(\S+)/) || [])[1]) || 'en0';
+  const ipl = (s.ip || []).find(l => l.startsWith(o.iface + ' ')) || (s.ip || [])[0] || '';
+  o.ip = ipl.split(' ')[1] || '';
+  o.name = (s.name || [])[0] || 'This Mac';
+  o.os = (s.os || [])[0] || '';
+  return o;
+}
+
+function parseFast(raw) {
+  const s = sections(raw), o = {};
+  const cpu = (s.cpu || [])[0] || '';
+  o.user = +(cpu.match(/([\d.]+)% user/) || [, NaN])[1];
+  o.sys = +(cpu.match(/([\d.]+)% sys/) || [, NaN])[1];
+  const sc = {}; for (const l of s.sysctl || []) { const i = l.indexOf(': '); if (i > 0) sc[l.slice(0, i)] = l.slice(i + 2); }
+  o.load = (sc['vm.loadavg'] || '').replace(/[{}]/g, '').trim().split(/\s+/).map(Number);
+  o.swapMB = +((sc['vm.swapusage'] || '').match(/used = ([\d.]+)M/) || [, 0])[1];
+  o.boot = +((sc['kern.boottime'] || '').match(/sec = (\d+)/) || [])[1];
+  o.memTotal = +sc['hw.memsize']; o.cores = +sc['hw.physicalcpu']; o.threads = +sc['hw.ncpu']; o.model = sc['hw.model'] || '';
+  const vm = {}; let page = 4096;
+  for (const l of s.vm || []) { const p = l.match(/page size of (\d+)/); if (p) page = +p[1]; const m = l.match(/^"?([^:]+?)"?:\s+(\d+)\.?$/); if (m) vm[m[1]] = +m[2]; }
+  o.memUsed = ((vm['Anonymous pages'] || 0) - (vm['Pages purgeable'] || 0) + (vm['Pages wired down'] || 0) + (vm['Pages occupied by compressor'] || 0)) * page;
+  o.compressed = (vm['Pages occupied by compressor'] || 0) * page;
+  o.net = {};
+  for (const l of (s.net || []).slice(1)) { const f = l.trim().split(/\s+/); if (f.length < 10 || !/^<Link#/.test(f[2])) continue; o.net[f[0]] = { rx: +f[f.length - 5], tx: +f[f.length - 2] }; }
+  o.procs = [];
+  const skip = /^(ps|top|bash|sh|mv|sysctl|vm_stat|netstat|osascript)$/;
+  for (const l of s.ps || []) { const m = l.match(/^\s*([\d.]+)\s+(\d+)\s+(.+)$/); if (!m || skip.test(m[3])) continue; o.procs.push({ cpu: +m[1], mem: +m[2] * 1024, name: m[3] }); if (o.procs.length === 5) break; }
+  return o;
+}
+
+// ---------- rendering ----------
+const MODELS = { MacBookAir: 'MacBook Air', MacBookPro: 'MacBook Pro', MacBook: 'MacBook', iMac: 'iMac', Macmini: 'Mac mini', MacPro: 'Mac Pro', Mac: 'Mac' };
+function uptime(sec) { const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
+
+function renderSlow() {
+  const b = slow;
+  $('name').textContent = b.name;
+  // battery ring
+  const low = b.pct <= 20 && !b.ac;
+  const sub = b.ac ? (b.state === 'charging' ? 'Charging' : b.state === 'charged' ? 'Charged' : 'On power') : (b.remaining ? b.remaining + ' left' : 'On battery');
+  setRing('rBat', b.pct, b.ac ? '⚡︎' : '', sub, low ? 'var(--bad)' : '');
+  const health = b.max / b.design * 100;
+  $('bHealth').textContent = isFinite(health) ? Math.round(health) + '%' : '–';
+  $('bHealth').className = 'num' + (health < 80 ? ' warn' : '');
+  $('bCycles').textContent = isFinite(b.cycles) ? b.cycles : '–';
+  $('bTemp').textContent = isFinite(b.temp) ? b.temp.toFixed(1) + '°' : '–';
+  $('batState').innerHTML = b.ac ? '<span class="pill ok">Power adapter</span>' : `<span class="pill${low ? ' bad' : ''}">On battery</span>`;
+  $('therm').innerHTML = b.limit < 100 ? `<span class="warn">Throttled to ${b.limit}%</span>` : '';
+  // disks
+  $('disks').innerHTML = b.disks.map(d => {
+    const used = d.total - d.free, pct = used / d.total * 100;
+    const col = pct > 90 ? 'var(--bad)' : pct > 80 ? 'var(--warn)' : 'linear-gradient(90deg, var(--cpu1), var(--mem1))';
+    return `<div class="disk"><div class="top"><b>${esc(d.name)}</b><span class="num">${bytes(d.free)} free of ${bytes(d.total, 0)}</span></div><div class="bar"><div style="width:${pct.toFixed(1)}%;background:${col}"></div></div></div>`;
+  }).join('');
+  $('ip').textContent = b.ip ? `${b.iface} · ${b.ip}` : 'Offline';
+}
+
+function renderFast(f) {
+  const model = Object.keys(MODELS).find(k => f.model.startsWith(k));
+  $('about').textContent = `${model ? MODELS[model] : f.model}${slow.os ? ' · macOS ' + slow.os : ''}${f.boot ? ' · up ' + uptime(Date.now() / 1000 - f.boot) : ''}`;
+  // CPU
+  if (isFinite(f.user)) { push(H.user, f.user); push(H.sys, f.sys); }
+  const tot = (f.user || 0) + (f.sys || 0);
+  setRing('rCpu', isFinite(f.user) ? tot : NaN, '', `${f.cores} cores · ${f.threads} threads`, tot > 85 ? 'var(--bad)' : '');
+  $('cUser').textContent = isFinite(f.user) ? f.user.toFixed(0) + '%' : '–';
+  $('cSys').textContent = isFinite(f.sys) ? f.sys.toFixed(0) + '%' : '–';
+  $('load').textContent = f.load.length === 3 ? 'Load ' + f.load.map(x => x.toFixed(2)).join('  ') : '';
+  drawCpu();
+  // memory
+  const mp = f.memUsed / f.memTotal * 100;
+  setRing('rMem', mp, '', `${(f.memUsed / 2 ** 30).toFixed(1)} of ${Math.round(f.memTotal / 2 ** 30)} GB`, mp > 90 ? 'var(--bad)' : '');
+  $('bSwap').textContent = f.swapMB >= 1024 ? (f.swapMB / 1024).toFixed(1) + 'G' : Math.round(f.swapMB) + 'M';
+  $('bSwap').className = 'num' + (f.swapMB > 2048 ? ' warn' : '');
+  // network
+  const n = f.net[slow.iface || 'en0'], now = Date.now();
+  if (n) {
+    if (lastNet && n.rx >= lastNet.rx && n.tx >= lastNet.tx) {
+      const dt = (now - lastNet.t) / 1000;
+      const rx = (n.rx - lastNet.rx) / dt, tx = (n.tx - lastNet.tx) / dt;
+      push(H.rx, rx); push(H.tx, tx); $('rx').textContent = rate(rx); $('tx').textContent = rate(tx);
+    }
+    lastNet = { ...n, t: now };
+    $('rxTot').textContent = bytes(n.rx); $('txTot').textContent = bytes(n.tx);
+  }
+  drawNet();
+  // processes
+  const pmax = Math.max(25, ...f.procs.map(p => p.cpu));
+  $('procs').innerHTML = f.procs.map(p => `<li><span class="n">${esc(p.name)}</span><span class="m num">${bytes(p.mem, 0)}</span><span class="c num">${p.cpu.toFixed(1)}%</span><div class="pb"><div style="width:${Math.min(100, p.cpu / pmax * 100)}%"></div></div></li>`).join('');
+  $('panel').classList.remove('loading');
+}
+
+function setText(id, v) { const el = $(id); if (el.textContent !== v) el.textContent = v; }
+function tick() {
+  const d = new Date();
+  setText('time', d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+  setText('date', d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }));
+  setTimeout(tick, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 50); // repaint only when the minute changes
+}
+tick();
+
+// Called by the Glance app with the collector's raw output.
+window.feed = function (kind, raw) {
+  try { if (kind === 'slow') { slow = parseSlow(raw); renderSlow(); } else renderFast(parseFast(raw)); }
+  catch (e) { $('about').textContent = 'Error: ' + e.message; }
+};
+
+// Demo mode for previewing in a browser: widget.html?demo
+if (location.search.includes('demo') || location.protocol === 'data:') {
+  document.body.classList.add('demo');
+  let rx = 30e9, tx = 4e8, t = 0;
+  window.feed('slow', `##batt\nNow drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t67%; discharging; 3:35 remaining present: true\n##therm\n\tCPU_Speed_Limit \t= 100\n##ioreg\n      "CycleCount" = 305\n      "AppleRawMaxCapacity" = 6950\n      "DesignCapacity" = 7200\n      "Temperature" = 2981\n##df\nFilesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk1s4s1 118284248 23000000 59919724 29% 1 1 0% /\n/dev/disk4s1 1953309744 486000000 1466255024 25% 1 1 0% /Volumes/External\n##route\n  interface: en0\n##name\nMy MacBook Air\n##os\n15.8.3\n##ip\nen0 192.168.1.20`);
+  const fake = () => {
+    t++; rx += 2e5 + Math.random() * 1.5e6 * (Math.sin(t / 5) + 1); tx += 2e4 + Math.random() * 2e5;
+    const u = 15 + 20 * Math.abs(Math.sin(t / 7)) + Math.random() * 8, s = 6 + Math.random() * 6;
+    window.feed('fast', `##cpu\nCPU usage: ${u.toFixed(2)}% user, ${s.toFixed(2)}% sys, 70% idle\n##sysctl\nvm.loadavg: { 2.17 2.21 2.42 }\nvm.swapusage: total = 1024.00M  used = 513.75M  free = 510.25M  (encrypted)\nkern.boottime: { sec = ${Math.floor(Date.now() / 1000 - 185000)}, usec = 5 }\nhw.memsize: 8589934592\nhw.physicalcpu: 2\nhw.ncpu: 4\nhw.model: MacBookAir7,2\n##vm\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages wired down:      520000.\nAnonymous pages:      900000.\nPages purgeable:      20000.\nPages occupied by compressor:      260000.\n##net\nName Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#5> aa:bb:cc:dd:ee:ff 1 0 ${Math.round(rx)} 1 0 ${Math.round(tx)} 0\n##ps\n  15.1  72528 WindowServer\n  9.9  90432 Claude Helper\n  6.7 257928 claude\n  3.8 637952 Claude Helper (Renderer)\n  1.2 120000 Safari`);
+  };
+  fake(); setInterval(fake, 1500);
+}
+</script>
+</body>
+</html>
