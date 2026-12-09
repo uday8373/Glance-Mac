@@ -2,7 +2,11 @@
 
 A good-looking, lightweight system-stats panel that lives on your Mac's desktop.
 
-![Glance on the desktop](docs/screenshot.png)
+![Glance on the desktop](docs/screenshot.jpg)
+
+<img src="docs/panel.png" alt="Close-up of the Glance panel" width="300" align="right">
+
+## Features
 
 - **Live gauges** for CPU, memory and battery
 - **CPU graph** (user / system) with load averages and a warning if the CPU is being slowed to cool down
@@ -16,6 +20,8 @@ A good-looking, lightweight system-stats panel that lives on your Mac's desktop.
 **Tiny and private:**
 - The app is about 200 KB and is built from plain source on your own Mac. There's no Xcode, no Homebrew and nothing else to install.
 - It never uses the network. No data leaves your Mac.
+
+<br clear="right">
 
 ## Install
 
