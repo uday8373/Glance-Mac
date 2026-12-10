@@ -813,7 +813,25 @@ function idle() {
   collect(slowToo);
   if (slowToo) { loadServers(); place(); } // pick up edits to the servers file; follow screen changes
   if (srvCount) pollServers(false);         // shows new results; fetches only when the schedule says so
+  syncHeights();
   return FAST;
+}
+
+// The pages report their height when it changes, but a report sent while the
+// window is still resizing can be missed, leaving the panel cut off. So ask
+// each page for its height every tick too.
+function askHeight(view, js, apply) {
+  view.evaluateJavaScriptCompletionHandler(js, function (r, e) {
+    try { var h = (r && !r.isNil()) ? Number(r.doubleValue) : NaN; if (isFinite(h)) apply(Math.ceil(h)); } catch (x) {}
+  });
+}
+function syncHeights() {
+  askHeight(web, "(function(){var p=document.getElementById('panel');return p?p.getBoundingClientRect().height:-1})()", function (h) {
+    if (h > 0 && Math.max(120, Math.min(1400, h)) !== H) onPageMessage({ type: 'height', h: h }, 'glance');
+  });
+  if (srv) askHeight(srv.web, "(function(){var p=document.querySelector('.panel');return (typeof detail!=='undefined'&&detail&&p)?p.getBoundingClientRect().height:0})()", function (h) {
+    if (h >= 0 && h !== srvDetailH) onPageMessage({ type: 'height', h: h }, 'glanceServers');
+  });
 }
 
 function reopen() { win.orderFrontRegardless; if (srv && srvCount) srv.win.orderFrontRegardless; }
