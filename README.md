@@ -19,7 +19,8 @@ A good-looking, lightweight system-stats panel that lives on your Mac's desktop,
 - Frosted-glass panel that sits on the desktop under all your windows.
 - Choose what it shows: click the sliders button on the panel, then click parts to hide or show them.
 - Menu bar icon to move it to any corner, refresh it or quit it
-- **Optional server panel:** CPU, memory, disk, network, load and top processes of your Linux servers, over SSH
+- **Optional server panel:** CPU, memory, disk, network, load and top processes of your Linux servers, over SSH, plus running Docker containers and services. Click a server for 24-hour graphs.
+- **Alerts:** a macOS notification when a server goes offline or comes back, the CPU stays above 90%, a disk fills up, the battery runs low, or a container or service stops
 
 **Tiny and private:**
 - The app is about 200 KB and is built from plain source on your own Mac. There's no Xcode, no Homebrew and nothing else to install.
@@ -88,6 +89,27 @@ Each server you add is listed in the same menu. Point to its name and choose **E
 
 By default Glance fetches server details every 10 seconds. To change it, open the gauge menu and choose **Update: every 10 seconds**. Pick every 10 or 30 seconds, every minute, every 5 or 15 minutes, every hour, or **Every day at a set time…** (for example 9:00 or 9am). If the Mac is asleep at that time, Glance fetches as soon as it wakes up. **Update servers now** fetches right away. The panel header shows when details were last fetched and the schedule.
 
+### Server details and 24-hour history
+
+Each server card shows how many Docker containers and services (such as nginx, PostgreSQL, Redis or MySQL) are running, and flags any that stopped or failed. Click a card to open its details: CPU, memory and network graphs for the last 24 hours with average and peak, every disk, and the full list of containers and services. Click **All servers** (or press Esc) to go back.
+
+History is kept on your Mac in `~/Library/Application Support/Glance/history.json`, so the graphs survive a restart. It builds up as Glance checks the server, at most one point a minute. With a daily schedule there is one point a day.
+
+Containers are shown only if the SSH user can use Docker (for example, it is in the `docker` group). Glance never starts, stops or changes anything.
+
+### Alerts
+
+Glance sends a macOS notification when:
+
+- a server goes offline (two failed checks in a row) or comes back online
+- CPU stays above 90% for 5 minutes, on the Mac or a server
+- a server's memory stays above 90% for 5 minutes
+- a disk is 90% full, on the Mac or a server
+- the battery drops to 15% while unplugged
+- a Docker container stops or turns unhealthy, or a service fails
+
+Each problem alerts once, and again only after it has cleared. Turn kinds of alerts on or off under **Alerts** in the gauge menu, and use **Send a Test Alert** to check that notifications reach you. If nothing appears, allow notifications for Glance in System Settings → Notifications. Server alerts depend on the check schedule: with a daily check, Glance only knows about a problem once a day.
+
 ### Advanced: edit the list by hand
 
 The list is stored in `~/.config/glance/servers`, a plain text file you can open in any editor. Each line is a name, an SSH address, and optionally a port and a key file:
@@ -107,10 +129,10 @@ Then click **Update servers now**. Before adding a server by hand, connect to it
 - Glance uses your own `ssh` with your keys, `ssh-agent` and `~/.ssh/config`, so jump hosts (`ProxyJump`), custom keys and ports all work.
 - It never asks for or stores a password. In the guide, the password is typed only into Terminal, where it goes straight to your server.
 - The first connection remembers the server's host key, just like answering "yes" in Terminal. After that, a changed host key is reported as an error, never accepted.
-- On the server it only runs [`src/remote.sh`](src/remote.sh): read-only commands that read `/proc`, `df`, `uptime` and `top`. Any user account works; root is not needed.
+- On the server it only runs [`src/remote.sh`](src/remote.sh): read-only commands that read `/proc`, `df`, `uptime` and `top`, and, when installed, list containers with `docker ps` and services with `systemctl list-units`. Any user account works; root is not needed.
 - It keeps one shared SSH connection per server open (`ControlMaster`), so it doesn't log in again on every check. Quitting Glance closes those connections.
 
-**Limits:** servers must run Linux. Up to about 4 servers fit on a typical screen. For many servers or alerts, use a dedicated monitoring tool.
+**Limits:** servers must run Linux. Up to about 4 servers fit on a typical screen. For many servers, or alerts by email or chat, use a dedicated monitoring tool.
 
 ## How it works
 

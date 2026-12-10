@@ -58,6 +58,31 @@
   .err code { font: 10px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.75); }
   .more { margin-top: 8px; text-align: center; color: var(--muted); font-size: 10.5px; }
 
+  .apps { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .apps b { color: var(--text); font-weight: 600; }
+  .apps b.bad { color: var(--bad); }
+
+  /* click a card for its details */
+  .srv[data-key] { cursor: pointer; transition: background .15s; }
+  .srv[data-key]:hover { background: rgba(255,255,255,.1); }
+  .back { margin-top: 8px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px 4px 8px; border: 0; border-radius: 9px; background: var(--faint); color: var(--text); font: 600 11px -apple-system, sans-serif; cursor: pointer; }
+  .back:hover { background: rgba(255,255,255,.16); }
+  .det { height: auto; gap: 8px; }
+  .blk { margin-top: 2px; }
+  .blk h3 { display: flex; align-items: baseline; gap: 6px; font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .blk h3 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
+  .blk h3 .r b { color: var(--text); font-weight: 600; }
+  .chart { width: 100%; height: 46px; display: block; margin-top: 4px; }
+  .axis { display: flex; justify-content: space-between; font-size: 9.5px; color: var(--muted); margin-top: 1px; }
+  .empty { font-size: 10.5px; color: var(--muted); padding: 8px 0 2px; }
+  .lst { list-style: none; display: grid; gap: 3px; margin-top: 5px; }
+  .lst li { display: flex; align-items: center; gap: 7px; font-size: 11px; min-width: 0; }
+  .lst li .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lst li .s { color: var(--muted); font-size: 10px; white-space: nowrap; }
+  .lst .dot { width: 6px; height: 6px; }
+  .dbar { height: 4px; background: var(--faint); border-radius: 2px; overflow: hidden; margin-top: 3px; }
+  .dbar div { height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--dsk1), var(--dsk2)); }
+
   .warn { color: var(--warn); } .bad { color: var(--bad); }
   .pill { font-size: 10px; padding: 1px 7px; border-radius: 9px; background: var(--faint); color: var(--text); font-weight: 600; white-space: nowrap; }
   .pill.ok { background: rgba(74,222,128,.15); color: #86efac; }
@@ -145,8 +170,30 @@ function parse(chunk) {
     const c = l.match(/([\d.]+)\s*id/); if (/Cpu/.test(l) && c) { o.cpuTop = 100 - +c[1]; continue; }
     const p = l.match(/^P\s+([\d.]+)\s+(\S+)\s+(.+)$/); if (p) o.procs.push({ cpu: +p[1], name: p[3] });
   }
+  // Docker containers (only when this SSH user may use Docker).
+  if (s.docker) {
+    if (s.docker[0] === '!denied') o.dockerDenied = true;
+    else o.containers = s.docker.filter(l => l.trim()).map(l => {
+      const [name, st, ...rest] = l.split('\t');
+      return { name, state: (st || '').toLowerCase(), status: rest.join(' ') };
+    });
+  }
+  // systemd services: common server software, plus anything that failed.
+  if (s.svc) {
+    const seen = {};
+    o.services = [];
+    for (const l of s.svc) {
+      const p = l.replace(/^[●*\s]+/, '').trim().split(/\s+/);
+      if (p.length < 4 || !/\.service$/.test(p[0]) || p[1] !== 'loaded' || seen[p[0]]) continue;
+      seen[p[0]] = 1;
+      o.services.push({ name: p[0].replace(/\.service$/, ''), active: p[2], sub: p[3] });
+    }
+  }
   return o;
 }
+const keyOf = o => o.target || o.name;
+const running = c => c.state === 'running';
+const unhealthy = c => /unhealthy/i.test(c.status);
 
 // ---------- drawing ----------
 const C = 2 * Math.PI * 15;
@@ -164,32 +211,137 @@ function spark(vals) {
     <path d="M${pts.join('L')}L${w},${h}L${off.toFixed(1)},${h}Z" fill="url(#sg)"/><path d="M${pts.join('L')}" fill="none" stroke="var(--cpu1)" stroke-width="1.4"/>`;
 }
 
+// ---------- talking to Glance ----------
+function post(msg) {
+  try { window.webkit.messageHandlers.glanceServers.postMessage(JSON.stringify(msg)); }
+  catch (e) {}                                  // not inside Glance (browser preview)
+}
+
+// ---------- 24-hour history, kept per server and saved by Glance ----------
+// Each point: [time, cpu %, memory %, download B/s, upload B/s, disk %]. At most
+// one point a minute: CPU and network keep the minute's peak.
+const DAY = 86400;
+const HIST = window.GLANCE_HISTORY || {};
+let histDirty = false, histSaved = 0;
+const r1 = v => isFinite(v) ? Math.round(v * 10) / 10 : null;
+const r0 = v => isFinite(v) ? Math.round(v) : null;
+function record(k, t, cpu, mem, rx, tx, disk) {
+  const H = HIST[k] || (HIST[k] = []), p = H[H.length - 1];
+  const pt = [t, r1(cpu), r1(mem), r0(rx), r0(tx), r1(disk)];
+  if (p && t - p[0] < 60 && t >= p[0]) {
+    const mx = (a, b) => a === null ? b : b === null ? a : Math.max(a, b);
+    p[1] = mx(p[1], pt[1]); p[2] = pt[2]; p[3] = mx(p[3], pt[3]); p[4] = mx(p[4], pt[4]); p[5] = pt[5];
+  } else if (!p || t > p[0]) H.push(pt);
+  while (H.length && H[0][0] < t - DAY) H.shift();
+  histDirty = true;
+}
+setInterval(() => {
+  if (!histDirty || Date.now() - histSaved < 300000) return;
+  const keep = {}; for (const o of cur) if (HIST[keyOf(o)]) keep[keyOf(o)] = HIST[keyOf(o)];
+  post({ type: 'history', data: JSON.stringify(keep) });
+  histDirty = false; histSaved = Date.now();
+}, 60000);
+
+// ---------- alerts ----------
+// Each problem alerts once when it starts, and again only after it has cleared.
+function alertOn(S, id, kind, title, body) {
+  if (S.al[id]) return;
+  S.al[id] = true;
+  post({ type: 'alert', kind, title, body });
+}
+function clear(S, id) { delete S.al[id]; }
+// High for 5 minutes straight (or across two checks, for slower schedules).
+function sustained(S, id, high, low, v, t) {
+  if (v >= high) { if (!S.since[id]) S.since[id] = t; return t - S.since[id] >= 300 || (S.prevHigh[id] && maxAge > 600); }
+  if (v < low) { delete S.since[id]; clear(S, id); }
+  return false;
+}
+function checkAlerts(o, S) {
+  const t = o.stamp, name = o.name;
+  if (!o.ok) {
+    S.fails = (S.fails || 0) + 1;
+    if (S.fails >= (maxAge > 600 ? 1 : 2)) alertOn(S, 'off', 'offline', `${name} is offline`, explain(o.err).filter(Boolean).join('. '));
+    return;
+  }
+  if (S.al.off) { clear(S, 'off'); post({ type: 'alert', kind: 'offline', title: `${name} is back online`, body: o.os || '' }); }
+  S.fails = 0;
+  const mem = o.memUsed / o.memTotal * 100;
+  if (sustained(S, 'cpu', 90, 80, S.cpu, t)) alertOn(S, 'cpu', 'cpu', `High CPU on ${name}`, `${Math.round(S.cpu)}% for over 5 minutes`);
+  if (sustained(S, 'mem', 90, 85, mem, t)) alertOn(S, 'mem', 'memory', `High memory on ${name}`, `${Math.round(mem)}% of ${bytes(o.memTotal, 0)} in use`);
+  S.prevHigh = { cpu: S.cpu >= 90, mem: mem >= 90 };
+  for (const d of o.disks) {
+    const p = d.used / (d.used + d.free) * 100, id = 'disk:' + d.mount;
+    if (p >= 90) alertOn(S, id, 'disk', `Disk almost full on ${name}`, `${d.mount} is ${Math.round(p)}% full, ${bytes(d.free)} free`);
+    else if (p < 85) clear(S, id);
+  }
+  if (o.containers) {
+    const before = S.containers;
+    for (const c of o.containers) {
+      const id = 'ct:' + c.name, was = before && before[c.name];
+      if (was && running(was) && !running(c)) alertOn(S, id, 'apps', `Container stopped on ${name}`, `${c.name}: ${c.status || c.state}`);
+      else if (unhealthy(c) && !(was && unhealthy(was))) alertOn(S, id + ':h', 'apps', `Container unhealthy on ${name}`, `${c.name}: ${c.status}`);
+      if (running(c)) clear(S, id); if (!unhealthy(c)) clear(S, id + ':h');
+    }
+    S.containers = Object.fromEntries(o.containers.map(c => [c.name, c]));
+  }
+  if (o.services) for (const v of o.services) {
+    const id = 'svc:' + v.name;
+    if (v.active === 'failed') alertOn(S, id, 'apps', `Service failed on ${name}`, `${v.name} has stopped with an error`);
+    else if (v.active === 'active') clear(S, id);
+  }
+}
+
+// ---------- per-server state, updated on every new check ----------
+function update(o) {
+  const k = keyOf(o), S = state[k] || (state[k] = { hist: [], al: {}, since: {}, prevHigh: {} });
+  if (S.stamp === o.stamp) return S;             // already seen this check
+  S.stamp = o.stamp;
+  if (o.ok) {
+    // CPU: current value from top if available, else from /proc/stat deltas between checks.
+    let cpu = o.cpuTop;
+    if (!isFinite(cpu) && S.stat && o.cpuTot > S.stat.tot) cpu = 100 * (1 - (o.cpuIdle - S.stat.idle) / (o.cpuTot - S.stat.tot));
+    if (o.rxr !== undefined) { S.rxr = o.rxr; S.txr = o.txr; }
+    else if (S.net && o.stamp > S.netStamp && o.rx >= S.net.rx && o.tx >= S.net.tx) { const dt = o.stamp - S.netStamp; S.rxr = (o.rx - S.net.rx) / dt; S.txr = (o.tx - S.net.tx) / dt; }
+    S.stat = { tot: o.cpuTot, idle: o.cpuIdle }; S.net = { rx: o.rx, tx: o.tx }; S.netStamp = o.stamp;
+    if (isFinite(cpu)) { S.cpu = cpu; if (!S.hist.length) for (let j = 0; j < N - 1; j++) S.hist.push(0); S.hist.push(cpu); if (S.hist.length > N) S.hist.shift(); }
+    S.seen = o.stamp;
+    const d = o.disk;
+    record(k, o.stamp, S.cpu, o.memUsed / o.memTotal * 100, S.rxr, S.txr, d ? d.used / (d.used + d.free) * 100 : NaN);
+  }
+  checkAlerts(o, S);
+  return S;
+}
+
+// ---------- the server cards ----------
+function appsLine(o) {
+  const parts = [];
+  if (o.containers && o.containers.length) {
+    const up = o.containers.filter(running).length, down = o.containers.length - up, sick = o.containers.filter(unhealthy).length;
+    parts.push(`<b>${up}</b> container${up === 1 ? '' : 's'} up` + (sick ? ` · <b class="bad">${sick}</b> unhealthy` : '') + (down ? ` · <b>${down}</b> stopped` : ''));
+  } else if (o.dockerDenied) parts.push('Docker: no access for this user');
+  if (o.services && o.services.length) {
+    const ok = o.services.filter(v => v.active === 'active').length, bad = o.services.filter(v => v.active === 'failed').length;
+    parts.push(`<b>${ok}</b> service${ok === 1 ? '' : 's'} running` + (bad ? ` · <b class="bad">${bad}</b> failed` : ''));
+  }
+  return parts.length ? `<div class="apps">${parts.join(' &nbsp;·&nbsp; ')}</div>` : '';
+}
+
 function card(o, i) {
-  const k = o.target || o.name, S = state[k] || (state[k] = { hist: [] });
+  const k = keyOf(o), S = state[k];
   if (!o.ok) {
     const [t, d] = explain(o.err);
-    return `<section class="srv"><div class="sh"><i class="dot bad"></i><b>${esc(o.name)}</b><span class="pill bad">Offline</span></div>
+    return `<section class="srv" data-key="${esc(k)}"><div class="sh"><i class="dot bad"></i><b>${esc(o.name)}</b><span class="pill bad">Offline</span></div>
       <p class="os">${esc(o.target)}${S.seen ? ' · last seen ' + hm(S.seen) : ''}</p>
       <div class="err"><b>${esc(t)}</b><span>${esc(d)}</span>${/Host key/.test(t) ? `<span style="margin-top:6px"><code>ssh ${esc(o.target)}</code></span>` : ''}</div></section>`;
   }
-  // CPU: current value from top if available, else from /proc/stat deltas between polls.
-  let cpu = o.cpuTop;
-  const fresh = S.stamp !== o.stamp;
-  if (fresh) {
-    if (!isFinite(cpu) && S.stat && o.cpuTot > S.stat.tot) cpu = 100 * (1 - (o.cpuIdle - S.stat.idle) / (o.cpuTot - S.stat.tot));
-    if (o.rxr !== undefined) { S.rxr = o.rxr; S.txr = o.txr; }
-    else if (S.net && o.stamp > S.stamp && o.rx >= S.net.rx && o.tx >= S.net.tx) { const dt = o.stamp - S.stamp; S.rxr = (o.rx - S.net.rx) / dt; S.txr = (o.tx - S.net.tx) / dt; }
-    S.stat = { tot: o.cpuTot, idle: o.cpuIdle }; S.net = { rx: o.rx, tx: o.tx };
-    if (isFinite(cpu)) { S.cpu = cpu; if (!S.hist.length) for (let j = 0; j < N - 1; j++) S.hist.push(0); S.hist.push(cpu); if (S.hist.length > N) S.hist.shift(); }
-    S.stamp = o.stamp; S.seen = o.stamp;
-  }
-  cpu = S.cpu;
+  const cpu = S.cpu;
   const mem = o.memUsed / o.memTotal * 100, d = o.disk, dp = d ? d.used / (d.used + d.free) * 100 : NaN;
   const stale = Date.now() / 1000 - o.stamp > maxAge;
   const hot = o.ncpu && o.load[0] > o.ncpu;
-  const dot = stale ? 'warn' : (cpu >= 90 || mem >= 90 || dp >= 90) ? 'warn' : 'ok';
+  const trouble = (o.containers || []).some(unhealthy) || (o.services || []).some(v => v.active === 'failed');
+  const dot = stale || trouble || cpu >= 90 || mem >= 90 || dp >= 90 ? 'warn' : 'ok';
   const top = o.procs.slice(0, 3).map(p => `<b>${esc(p.name)}</b> ${Math.round(p.cpu)}%`).join(' · ');
-  return `<section class="srv">
+  return `<section class="srv" data-key="${esc(k)}" title="Click for details and 24-hour history">
     <div class="sh"><i class="dot ${dot}"></i><b>${esc(o.name)}</b>${stale ? '<span class="pill warn">Stale</span>' : `<span class="pill ok num">up ${dur(o.uptime)}</span>`}</div>
     <p class="os">${esc(o.os)}${o.ncpu ? ` · ${o.ncpu} vCPU` : ''}${o.host && o.host !== o.name ? ' · ' + esc(o.host) : ''}</p>
     <div class="mini">
@@ -201,27 +353,119 @@ function card(o, i) {
     <div class="row num"><span><span style="color:var(--down)">↓</span> <b>${S.rxr === undefined ? '–' : bytes(S.rxr) + '/s'}</b></span><span><span style="color:var(--up)">↑</span> <b>${S.txr === undefined ? '–' : bytes(S.txr) + '/s'}</b></span>
       <span class="l">load <b class="${hot ? 'warn' : ''}">${o.load.map(n => isFinite(n) ? n.toFixed(2) : '–').join(' ')}</b></span></div>
     <div class="top">${top || 'No process data'}</div>
+    ${appsLine(o)}
   </section>`;
 }
 
+// ---------- detail view: one server, with its last 24 hours ----------
+// series: [[column, color], ...]; max: fixed top of the scale, or 0 to fit the data.
+function tchart(H, series, max, id) {
+  const now = Date.now() / 1000;
+  const t0 = Math.min(now - 600, Math.max(now - DAY, H.length ? H[0][0] : now));
+  const W = 300, h = 46, x = t => ((t - t0) / (now - t0) * W).toFixed(1);
+  const top = max || Math.max(1, ...H.flatMap(p => series.map(s => p[s[0]] || 0))) * 1.1;
+  const y = v => (h - 2 - Math.min(v, top) / top * (h - 6)).toFixed(1);
+  const gaps = H.slice(1).map((p, i) => p[0] - H[i][0]).sort((a, b) => a - b);
+  const brk = Math.max(1200, 3 * (gaps[gaps.length >> 1] || 0));
+  let out = `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${series[0][1]}" stop-opacity=".35"/><stop offset="1" stop-color="${series[0][1]}" stop-opacity="0"/></linearGradient></defs>`;
+  series.forEach(([col, color], si) => {
+    let runs = [], run = [];
+    H.forEach((p, i) => {
+      if (p[col] === null) return;
+      if (run.length && p[0] - H[i - 1][0] > brk) { runs.push(run); run = []; }
+      run.push([x(p[0]), y(p[col])]);
+    });
+    if (run.length) runs.push(run);
+    for (const r of runs) {
+      if (r.length === 1) { out += `<circle cx="${r[0][0]}" cy="${r[0][1]}" r="2.2" fill="${color}"/>`; continue; }
+      const d = 'M' + r.map(q => q.join(',')).join('L');
+      if (si === 0) out += `<path d="${d}L${r[r.length - 1][0]},${h}L${r[0][0]},${h}Z" fill="url(#${id})"/>`;
+      out += `<path d="${d}" fill="none" stroke="${color}" stroke-width="1.4" stroke-linejoin="round"/>`;
+    }
+  });
+  return `<svg class="chart" viewBox="0 0 ${W} ${h}" preserveAspectRatio="none">${out}</svg>
+    <div class="axis"><span>${now - t0 >= DAY - 900 ? '24 h ago' : 'since ' + when(t0)}</span><span>now</span></div>`;
+}
+function stats(H, col) {
+  const v = H.map(p => p[col]).filter(n => n !== null);
+  return v.length ? { avg: v.reduce((a, b) => a + b, 0) / v.length, max: Math.max(...v) } : null;
+}
+function detailView(o) {
+  const k = keyOf(o), S = state[k] || {}, H = HIST[k] || [];
+  let html = `<button class="back" id="back">‹ All servers</button><section class="srv det">`;
+  html += `<div class="sh"><i class="dot ${o.ok ? 'ok' : 'bad'}"></i><b>${esc(o.name)}</b>${o.ok ? `<span class="pill ok num">up ${dur(o.uptime)}</span>` : '<span class="pill bad">Offline</span>'}</div>
+    <p class="os">${o.ok ? esc(o.os) + (o.ncpu ? ` · ${o.ncpu} vCPU` : '') : esc(o.target)}</p>`;
+  if (!o.ok) { const [t, d] = explain(o.err); html += `<div class="err"><b>${esc(t)}</b><span>${esc(d)}</span></div>`; }
+  if (H.length < 2) html += `<p class="empty">History builds up as Glance checks this server. Graphs appear after the second check.</p>`;
+  else {
+    const c = stats(H, 1), m = stats(H, 2), rx = stats(H, 3), tx = stats(H, 4);
+    html += `<div class="blk"><h3>CPU<span class="r num">avg <b>${pct(c && c.avg)}</b> · peak <b>${pct(c && c.max)}</b></span></h3>${tchart(H, [[1, 'var(--cpu1)']], 100, 'hc')}</div>`;
+    html += `<div class="blk"><h3>Memory<span class="r num">avg <b>${pct(m && m.avg)}</b> · peak <b>${pct(m && m.max)}</b></span></h3>${tchart(H, [[2, 'var(--mem1)']], 100, 'hm')}</div>`;
+    html += `<div class="blk"><h3>Network<span class="r num">peak <span style="color:var(--down)">↓</span> <b>${rx ? bytes(rx.max) + '/s' : '–'}</b> <span style="color:var(--up)">↑</span> <b>${tx ? bytes(tx.max) + '/s' : '–'}</b></span></h3>${tchart(H, [[3, 'var(--down)'], [4, 'var(--up)']], 0, 'hn')}</div>`;
+  }
+  if (o.ok && o.disks.length) {
+    html += `<div class="blk"><h3>Disks</h3><ul class="lst">` + o.disks.slice(0, 6).map(d => {
+      const p = d.used / (d.used + d.free) * 100;
+      return `<li style="display:block"><div style="display:flex;gap:7px"><span class="n">${esc(d.mount)}</span><span class="s num">${bytes(d.free)} free of ${bytes(d.used + d.free, 0)}</span></div><div class="dbar"><div style="width:${p.toFixed(1)}%;${p >= 90 ? 'background:var(--bad)' : ''}"></div></div></li>`;
+    }).join('') + `</ul></div>`;
+  }
+  if (o.containers && o.containers.length) {
+    const list = [...o.containers].sort((a, b) => running(a) - running(b) || a.name.localeCompare(b.name));
+    html += `<div class="blk"><h3>Containers<span class="r num"><b>${o.containers.filter(running).length}</b> of ${o.containers.length} up</span></h3><ul class="lst">` +
+      list.slice(0, 12).map(c => `<li><i class="dot ${unhealthy(c) ? 'bad' : running(c) ? 'ok' : ''}"></i><span class="n">${esc(c.name)}</span><span class="s">${esc(c.status || c.state)}</span></li>`).join('') +
+      (list.length > 12 ? `<li><span class="s">+ ${list.length - 12} more</span></li>` : '') + `</ul></div>`;
+  } else if (o.dockerDenied) html += `<div class="blk"><h3>Containers</h3><p class="empty">Docker is installed, but this SSH user can't read it. Add the user to the docker group to see containers.</p></div>`;
+  if (o.services && o.services.length) {
+    const order = { failed: 0, active: 1 };
+    const list = [...o.services].sort((a, b) => (order[a.active] ?? 2) - (order[b.active] ?? 2) || a.name.localeCompare(b.name));
+    html += `<div class="blk"><h3>Services</h3><ul class="lst">` +
+      list.slice(0, 12).map(v => `<li><i class="dot ${v.active === 'failed' ? 'bad' : v.active === 'active' ? 'ok' : ''}"></i><span class="n">${esc(v.name)}</span><span class="s">${v.active === 'active' ? esc(v.sub) : v.active === 'failed' ? '<span class="bad">failed</span>' : 'stopped'}</span></li>`).join('') + `</ul></div>`;
+  }
+  return html + `</section>`;
+}
+
+// ---------- drawing the panel ----------
+let cur = [], fitN = 0, every = '', detail = null, lastH = -1;
+function render() {
+  if (!cur.length) { $('sum').textContent = 'No servers'; $('list').innerHTML = ''; detail = null; }
+  else {
+    const up = cur.filter(o => o.ok).length, o = detail && cur.find(s => keyOf(s) === detail);
+    if (detail && !o) detail = null;
+    if (o) $('list').innerHTML = detailView(o);
+    else {
+      const shown = cur.slice(0, fitN || cur.length);
+      $('list').innerHTML = shown.map(card).join('') + (cur.length > shown.length ? `<p class="more">+ ${cur.length - shown.length} more (not enough screen space)</p>` : '');
+    }
+    $('sum').textContent = `${up} of ${cur.length} online`;
+    $('sum').className = up < cur.length ? 'warn' : '';
+    $('upd').textContent = 'updated ' + when(Math.max(...cur.map(o => o.stamp))) + (every ? ' · ' + every : '');
+  }
+  // In the detail view the panel grows to fit; 0 = back to the normal size.
+  const h = detail ? Math.ceil(document.querySelector('.panel').getBoundingClientRect().height) : 0;
+  if (h !== lastH) { lastH = h; post({ type: 'height', h }); }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#back')) { detail = null; render(); return; }
+  const c = e.target.closest('.srv[data-key]');
+  if (c) { detail = c.dataset.key; render(); }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && detail) { detail = null; render(); } });
+
 // Called by Glance with the collector output; fit = how many cards fit on screen,
 // age = seconds before a server counts as stale, every = the fetch schedule.
-window.feed = function (raw, fit, age, every) {
-  last = [raw, fit, age, every];
+window.feed = function (raw, fit, age, sched) {
+  last = [raw, fit, age, sched];
   if (age) maxAge = age;
+  fitN = fit; every = sched || '';
   try {
-    const all = raw.split(/^##end$/m).map(c => c.replace(/^\n+/, '')).filter(c => c.startsWith('##server')).map(parse);
-    if (!all.length) { $('sum').textContent = 'No servers'; $('list').innerHTML = ''; return; }
-    const shown = all.slice(0, fit || all.length), up = all.filter(o => o.ok).length;
-    $('list').innerHTML = shown.map(card).join('') + (all.length > shown.length ? `<p class="more">+ ${all.length - shown.length} more (not enough screen space)</p>` : '');
-    $('sum').textContent = `${up} of ${all.length} online`;
-    $('sum').className = up < all.length ? 'warn' : '';
-    $('upd').textContent = 'updated ' + when(Math.max(...all.map(o => o.stamp))) + (every ? ' · ' + every : '');
+    cur = raw.split(/^##end$/m).map(c => c.replace(/^\n+/, '')).filter(c => c.startsWith('##server')).map(parse);
+    cur.forEach(update);
+    render();
   } catch (e) { $('sum').textContent = 'Error: ' + e.message; }
 };
 
 // Glance sends new data only when it changes, so re-draw now and then to keep
-// "Stale" and the date in the header current.
+// "Stale", the date in the header and the history graphs current.
 setInterval(() => { if (last) window.feed(...last); }, 30000);
 
 // Demo mode for previewing in a browser: servers.html?demo (add &embed for promo images)
@@ -230,15 +474,23 @@ if (location.search.includes('demo')) {
   if (location.search.includes('embed')) document.body.classList.add('embed');
   let t = 0, rx = 9e11, tx = 4e11, rx2 = 2e11, tx2 = 1e11;
   const now = () => Math.floor(Date.now() / 1000) + t * 10;
-  const srv = (name, target, os, ncpu, cpu, memA, rxv, txv, procs) => `##server\n${name}\n${target}\nok\n${now()}\n\n##host\n${name}\n##os\n${os}\n##kernel\nLinux 6.8.0\n##uptime\n${1123200 + t * 10} 1\n##load\n${(cpu / 30).toFixed(2)} 0.61 0.55 1/300 1\n##ncpu\n${ncpu}\n##stat\ncpu 1 1 1 1\n##mem\nMemTotal: 8148000 kB\nMemAvailable: ${memA} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n##df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 81120000 32400000 48720000 40% /\n##net\nInter-|\n face |bytes\n  eth0: ${rxv} 0 0 0 0 0 0 0 ${txv} 0 0 0 0 0 0 0\n##top\n%Cpu(s): ${cpu.toFixed(1)} us, 1.0 sy, 0.0 ni, ${(100 - cpu).toFixed(1)} id\n${procs}\n##end\n`;
+  const srv = (name, target, os, ncpu, cpu, memA, rxv, txv, procs, apps = '') => `##server\n${name}\n${target}\nok\n${now()}\n\n##host\n${name}\n##os\n${os}\n##kernel\nLinux 6.8.0\n##uptime\n${1123200 + t * 10} 1\n##load\n${(cpu / 30).toFixed(2)} 0.61 0.55 1/300 1\n##ncpu\n${ncpu}\n##stat\ncpu 1 1 1 1\n##mem\nMemTotal: 8148000 kB\nMemAvailable: ${memA} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n##df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 81120000 32400000 48720000 40% /\n##net\nInter-|\n face |bytes\n  eth0: ${rxv} 0 0 0 0 0 0 0 ${txv} 0 0 0 0 0 0 0\n##top\n%Cpu(s): ${cpu.toFixed(1)} us, 1.0 sy, 0.0 ni, ${(100 - cpu).toFixed(1)} id\n${procs}\n${apps}##end\n`;
   const fake = () => {
     t++; rx += 4e6 + Math.random() * 9e6; tx += 1e6 + Math.random() * 3e6; rx2 += 5e5 + Math.random() * 2e6; tx2 += 2e5 + Math.random() * 6e5;
     const c1 = 18 + 14 * Math.abs(Math.sin(t / 6)) + Math.random() * 6, c2 = 6 + Math.random() * 5;
     window.feed(
-      srv('api-prod', 'deploy@api.example.com', 'Ubuntu 24.04.1 LTS', 4, c1, 3900000, rx, tx, 'P 22.4 412m node\nP 9.1 96m nginx\nP 4.0 1.1g postgres') +
-      srv('worker-1', 'worker-1', 'Debian GNU/Linux 12 (bookworm)', 2, c2, 6100000, rx2, tx2, 'P 6.2 220m python3\nP 1.3 48m redis-server') +
+      srv('api-prod', 'deploy@api.example.com', 'Ubuntu 24.04.1 LTS', 4, c1, 3900000, rx, tx, 'P 22.4 412m node\nP 9.1 96m nginx\nP 4.0 1.1g postgres', '##docker\napi\trunning\tUp 13 days (healthy)\nworker\trunning\tUp 13 days\nredis\trunning\tUp 13 days\nmigrate\texited\tExited (0) 2 days ago\n##svc\nnginx.service loaded active running nginx\npostgresql@16-main.service loaded active running PostgreSQL\ndocker.service loaded active running Docker\nssh.service loaded active running OpenSSH\n') +
+      srv('worker-1', 'worker-1', 'Debian GNU/Linux 12 (bookworm)', 2, c2, 6100000, rx2, tx2, 'P 6.2 220m python3\nP 1.3 48m redis-server', '##svc\nredis-server.service loaded active running Redis\nssh.service loaded active running OpenSSH\ncron.service loaded active running Cron\n') +
       `##server\nstaging\nstaging.example.com\nerror\n${now()}\nssh: connect to host staging.example.com port 22: Operation timed out\n##end\n`, 3);
   };
+  // A made-up day of history, so the detail view has graphs to show.
+  const t0 = Math.floor(Date.now() / 1000);
+  for (let i = 288; i > 0; i--) {
+    const tt = t0 - i * 300, w = Math.sin(i / 20) + 1, peak = i > 100 && i < 120 ? 35 : 0;
+    record('deploy@api.example.com', tt, 15 + 12 * w + peak + Math.random() * 6, 46 + 6 * w, 4e5 + 9e5 * w * Math.random(), 1e5 + 2e5 * w * Math.random(), 40);
+    record('worker-1', tt, 6 + 4 * w + Math.random() * 3, 25 + 2 * w, 1e5 * w, 3e4 * w, 40);
+  }
+  if (location.search.includes('detail')) detail = 'deploy@api.example.com';
   if (location.search.includes('embed')) for (let i = 0; i < 40; i++) fake();
   fake(); setInterval(() => { fake(); }, 2000);
 }

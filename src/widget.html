@@ -257,6 +257,13 @@ function parseFast(raw) {
 const MODELS = { MacBookAir: 'MacBook Air', MacBookPro: 'MacBook Pro', MacBook: 'MacBook', iMac: 'iMac', Macmini: 'Mac mini', MacPro: 'Mac Pro', Mac: 'Mac' };
 function uptime(sec) { const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
 
+// ---------- alerts for this Mac ----------
+// Each problem alerts once when it starts, and again only after it has cleared.
+const AL = {}, since = {};
+function macAlert(id, kind, title, body) { if (AL[id]) return; AL[id] = true; post({ type: 'alert', kind, title, body }); }
+function macClear(id) { delete AL[id]; }
+function macName() { return slow.name || 'this Mac'; }
+
 function renderSlow() {
   const b = slow;
   $('name').textContent = b.name;
@@ -271,6 +278,13 @@ function renderSlow() {
   $('bTemp').textContent = isFinite(b.temp) ? b.temp.toFixed(1) + '°' : '–';
   $('batState').innerHTML = b.ac ? '<span class="pill ok">Power adapter</span>' : `<span class="pill${low ? ' bad' : ''}">On battery</span>`;
   $('therm').innerHTML = b.limit < 100 ? `<span class="warn">Throttled to ${b.limit}%</span>` : '';
+  if (isFinite(b.pct) && !b.ac && b.pct <= 15) macAlert('bat', 'battery', 'Battery low', `${b.pct}% left${b.remaining ? ', about ' + b.remaining : ''}. Plug in ${macName()}.`);
+  else if (b.ac || b.pct > 20) macClear('bat');
+  for (const d of b.disks) {
+    const p = (d.total - d.free) / d.total * 100, id = 'disk:' + d.name;
+    if (p >= 90) macAlert(id, 'disk', `${d.name} is almost full`, `${bytes(d.free)} free of ${bytes(d.total, 0)} on ${macName()}`);
+    else if (p < 85) macClear(id);
+  }
   // disks
   $('disks').innerHTML = b.disks.map(d => {
     const used = d.total - d.free, pct = used / d.total * 100;
@@ -289,6 +303,12 @@ function renderFast(f) {
   setRing('rCpu', isFinite(f.user) ? tot : NaN, '', `${f.cores} cores · ${f.threads} threads`, tot > 85 ? 'var(--bad)' : '');
   $('cUser').textContent = isFinite(f.user) ? f.user.toFixed(0) + '%' : '–';
   $('cSys').textContent = isFinite(f.sys) ? f.sys.toFixed(0) + '%' : '–';
+  if (isFinite(f.user)) {
+    if (tot >= 90) {
+      since.cpu = since.cpu || Date.now();
+      if (Date.now() - since.cpu >= 300000) macAlert('cpu', 'cpu', `High CPU on ${macName()}`, `${Math.round(tot)}% for over 5 minutes${f.procs[0] ? '. Busiest app: ' + f.procs[0].name : ''}`);
+    } else if (tot < 80) { delete since.cpu; macClear('cpu'); }
+  }
   $('load').textContent = f.load.length === 3 ? 'Load ' + f.load.map(x => x.toFixed(2)).join('  ') : '';
   drawCpu();
   // memory

@@ -16,7 +16,9 @@ var W = 340, H = 770, MARGIN = 22, GAP = 14, FAST = 5, SLOW_EVERY = 12; // secon
 var SCHEDULES = [['Every 10 seconds', '10'], ['Every 30 seconds', '30'], ['Every minute', '60'], ['Every 5 minutes', '300'], ['Every 15 minutes', '900'], ['Every hour', '3600']];
 var lastPoll = 0, lastRaw = '';                    // when servers were last fetched; what the panel shows
 var res, tmp, win, web, statusItem, controller, ticks = 0;
-var srv = null, srvCount = 0, srvFit = 0;              // server panel {win, web}
+var srv = null, srvCount = 0, srvFit = 0, srvDetailH = 0; // server panel {win, web}; detail view height
+var APP_SUPPORT = $.NSHomeDirectory().js + '/Library/Application Support/Glance';
+var HISTORY_FILE = APP_SUPPORT + '/history.json';    // 24 hours of server stats
 var prefs = $.NSUserDefaults.standardUserDefaults;
 var HOME = $.NSHomeDirectory().js;
 var CONF_DIR = HOME + '/.config/glance', CONF = CONF_DIR + '/servers';
@@ -44,7 +46,7 @@ function placeServers() {
   var maxH = f.size.height - 2 * MARGIN;
   srvFit = srvCount;                                   // as many server cards as fit on screen
   while (srvFit > 1 && serverHeight(srvFit) > maxH) srvFit--;
-  var h = Math.min(serverHeight(srvFit), maxH);
+  var h = Math.min(srvDetailH || serverHeight(srvFit), maxH);   // the detail view sets its own height
   var x = c.indexOf('left') >= 0 ? m.origin.x + W + GAP : m.origin.x - W - GAP;
   var y = c.indexOf('bottom') >= 0 ? m.origin.y : m.origin.y + m.size.height - h;
   srv.win.setFrameDisplay($.NSMakeRect(x, y, W, h), true);
@@ -65,7 +67,13 @@ function hiddenParts() {
   var s = prefs.stringForKey('hiddenParts');
   try { return (s && !s.isNil()) ? JSON.parse(s.js) : []; } catch (e) { return []; }
 }
-function onPageMessage(m) {
+function onPageMessage(m, from) {
+  if (m.type === 'alert') { notify(m.kind, m.title, m.body); return; }
+  if (from === 'glanceServers') {
+    if (m.type === 'height') { srvDetailH = m.h > 0 ? Math.round(m.h) : 0; placeServers(); }
+    else if (m.type === 'history') saveHistory(m.data);
+    return;
+  }
   if (m.type === 'height') {
     var h = Math.max(120, Math.min(1400, Math.round(m.h)));
     if (h !== H) { H = h; place(); }
@@ -104,12 +112,13 @@ function makePanel(h, page, bridge) {
   fx.autoresizingMask = 18;
   w.contentView = fx;
 
+  // bridge: { name: message handler the page posts to, js: script run before the page loads }.
+  // Pages with a bridge are clickable (Customize button, server details).
   var cfg = $.WKWebViewConfiguration.alloc.init;
   if (bridge) {
-    cfg.userContentController.addScriptMessageHandlerName($.GlanceBridge.alloc.init, 'glance');
-    var js = 'window.GLANCE_HIDDEN = ' + JSON.stringify(hiddenParts()) + ';';
-    cfg.userContentController.addUserScript($.WKUserScript.alloc.initWithSourceInjectionTimeForMainFrameOnly(js, 0, true));
-    w.ignoresMouseEvents = false;               // the widget has a Customize button
+    cfg.userContentController.addScriptMessageHandlerName($.GlanceBridge.alloc.init, bridge.name);
+    cfg.userContentController.addUserScript($.WKUserScript.alloc.initWithSourceInjectionTimeForMainFrameOnly(bridge.js, 0, true));
+    w.ignoresMouseEvents = false;
   }
   var v = (HAS_WEBVIEW ? $.GlanceWebView : $.WKWebView).alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, W, h), cfg);
   v.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
@@ -137,6 +146,7 @@ function buildMenu() {
   item('Add Server…', 'addServer:');
   if (srvCount) { menu.addItem($.NSMenuItem.separatorItem); scheduleMenu(menu); item('Update servers now', 'reloadServers:'); }
   menu.addItem($.NSMenuItem.separatorItem);
+  alertsMenu(menu);
   item('Customize Panel…', 'customize:');
   item('Refresh now', 'refresh:', 'r');
   item('About Glance', 'about:');
@@ -185,7 +195,7 @@ ObjC.registerSubclass({
   superclass: 'NSObject',
   methods: {
     'userContentController:didReceiveScriptMessage:': { types: ['void', ['id', 'id']], implementation: function (ucc, msg) {
-      try { onPageMessage(JSON.parse(msg.body.js)); } catch (e) { logError('bridge', e); }
+      try { onPageMessage(JSON.parse(msg.body.js), msg.name.js); } catch (e) { logError('bridge', e); }
     } }
   }
 });
@@ -203,6 +213,12 @@ ObjC.registerSubclass({
     'removeServer:': { types: ['void', ['id']], implementation: function (sender) { var n = sender.representedObject.js; guarded(function () { removeServer(n); }); } },
     'editServer:': { types: ['void', ['id']], implementation: function (sender) { var n = sender.representedObject.js; guarded(function () { editServer(n); }); } },
     'about:': { types: ['void', ['id']], implementation: function (sender) { guarded(showAbout); } },
+    'toggleAlert:': { types: ['void', ['id']], implementation: function (sender) {
+      var k = sender.representedObject.js, off = alertsOff(), i = off.indexOf(k);
+      if (i >= 0) off.splice(i, 1); else off.push(k);
+      prefs.setObjectForKey($(JSON.stringify(off)), 'alertsOff'); buildMenu();
+    } },
+    'testAlert:': { types: ['void', ['id']], implementation: function (sender) { notify('test', 'Glance alerts are on', 'This is how alerts will look.', true); } },
     'quit:': { types: ['void', ['id']], implementation: function (sender) { closeSshConnections(); $.NSApp.terminate(null); } }
   }
 });
@@ -247,7 +263,7 @@ function loadServers() {
   if (n === 0) {
     if (srv) srv.win.orderOut(null);
   } else {
-    if (!srv) srv = makePanel(serverHeight(n), 'servers.html');
+    if (!srv) srv = makePanel(serverHeight(n), 'servers.html', { name: 'glanceServers', js: 'window.GLANCE_HISTORY = ' + loadHistory() + ';' });
     placeServers();
     srv.win.orderFrontRegardless;
   }
@@ -775,7 +791,7 @@ function start() {
   $.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(tmp, true, $(), null);
   controller = $.GlanceController.alloc.init;
 
-  var p = makePanel(H, 'widget.html', true);
+  var p = makePanel(H, 'widget.html', { name: 'glance', js: 'window.GLANCE_HIDDEN = ' + JSON.stringify(hiddenParts()) + ';' });
   win = p.win; web = p.web;
 
   statusItem = $.NSStatusBar.systemStatusBar.statusItemWithLength(-1);
@@ -808,4 +824,55 @@ function showAbout() {
   var v = $.NSBundle.mainBundle.objectForInfoDictionaryKey('CFBundleShortVersionString');
   var b = say('Glance' + (v && !v.isNil() ? ' ' + v.js : '') + '\n\nA lightweight system-stats panel for your Mac desktop.\n\nDeveloped by Udayk.dev\nOpen source under the MIT License.', ['Visit Udayk.dev', 'OK'], 'About Glance');
   if (b === 'Visit Udayk.dev') sh('open https://udayk.dev');
+}
+
+// ---------- alerts ----------
+var ALERT_KINDS = [
+  ['offline', 'Server goes offline or comes back'],
+  ['cpu', 'High CPU (above 90% for 5 minutes)'],
+  ['memory', 'High memory on a server (above 90%)'],
+  ['disk', 'Disk almost full (90%)'],
+  ['battery', 'Battery low (15%)'],
+  ['apps', 'Container or service stopped']
+];
+var lastAlert = {};                                  // title|body -> time, to avoid repeats
+function alertsOff() {
+  var s = prefs.stringForKey('alertsOff');
+  try { return (s && !s.isNil()) ? JSON.parse(s.js) : []; } catch (e) { return []; }
+}
+function notify(kind, title, body, force) {
+  if (!force && alertsOff().indexOf(kind) >= 0) return;
+  var key = title + '|' + body, now = Date.now();
+  if (!force && lastAlert[key] && now - lastAlert[key] < 30 * 60000) return;   // same alert within 30 min
+  lastAlert[key] = now;
+  try { app.displayNotification(String(body || ''), { withTitle: String(title), soundName: 'Submarine' }); }
+  catch (e) { logError('notify', e); }
+}
+function alertsMenu(menu) {
+  var sub = $.NSMenu.alloc.init, off = alertsOff();
+  sub.autoenablesItems = false;
+  function add(title, action, rep, state) {
+    var it = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(title, action, '');
+    it.target = controller; it.enabled = true; if (rep) it.representedObject = $(rep); it.state = state ? 1 : 0; sub.addItem(it);
+  }
+  var h = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent('Notify me when:', null, ''); h.enabled = false; sub.addItem(h);
+  ALERT_KINDS.forEach(function (k) { add(k[1], 'toggleAlert:', k[0], off.indexOf(k[0]) < 0); });
+  sub.addItem($.NSMenuItem.separatorItem);
+  add('Send a Test Alert', 'testAlert:');
+  var on = ALERT_KINDS.length - off.filter(function (k) { return ALERT_KINDS.some(function (a) { return a[0] === k; }); }).length;
+  var parent = $.NSMenuItem.alloc.initWithTitleActionKeyEquivalent(on ? 'Alerts' : 'Alerts: off', null, '');
+  parent.submenu = sub; parent.enabled = true; menu.addItem(parent);
+}
+
+// ---------- server history (saved so graphs survive a restart) ----------
+function loadHistory() {
+  var s = readFile(HISTORY_FILE);
+  try { JSON.parse(s); return s; } catch (e) { return '{}'; }
+}
+function saveHistory(data) {
+  try {
+    JSON.parse(data);
+    $.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(APP_SUPPORT, true, $(), null);
+    $(data).writeToFileAtomicallyEncodingError(HISTORY_FILE, true, $.NSUTF8StringEncoding, null);
+  } catch (e) { logError('history', e); }
 }
