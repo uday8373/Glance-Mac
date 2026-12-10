@@ -1,6 +1,8 @@
 # Glance
 
-A good-looking, lightweight system-stats panel that lives on your Mac's desktop. Developed by [Udayk.dev](https://udayk.dev).
+![Glance: your Mac and your servers, at a glance](docs/banner.png)
+
+A good-looking, lightweight system-stats panel that lives on your Mac's desktop, with optional live stats from your Linux servers over SSH. Developed by [Udayk.dev](https://udayk.dev).
 
 ![Glance on the desktop](docs/screenshot.jpg)
 
