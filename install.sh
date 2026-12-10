@@ -41,12 +41,13 @@ pkill -f "Glance.app/Contents/MacOS/applet" >/dev/null 2>&1 || true
 mkdir -p "$HOME/Applications"
 rm -rf "$APP"
 osacompile -l JavaScript -s -o "$APP" "$SRC/main.js"          # -s: stay-open applet
-cp "$SRC/widget.html" "$SRC/stats.sh" "$APP/Contents/Resources/"
-chmod +x "$APP/Contents/Resources/stats.sh"
+cp "$SRC/widget.html" "$SRC/stats.sh" "$SRC/servers.html" "$SRC/servers.sh" "$SRC/remote.sh" "$APP/Contents/Resources/"
+chmod +x "$APP/Contents/Resources/stats.sh" "$APP/Contents/Resources/servers.sh"
 plist="$APP/Contents/Info.plist"
 plutil -replace LSUIElement -bool true "$plist"                 # menu bar only, no Dock icon
 plutil -replace CFBundleIdentifier -string io.github.uday8373.glance "$plist"
 plutil -replace CFBundleName -string Glance "$plist"
+plutil -replace NSHumanReadableCopyright -string "Developed by Udayk.dev" "$plist"
 codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true  # ad-hoc signature
 
 if [ "$LOGIN" = 1 ]; then

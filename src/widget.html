@@ -15,6 +15,8 @@
   body.demo { background: radial-gradient(circle at 20% 10%, #3b4a7a, #141827 60%); min-height: 100vh; }
   .panel { padding: 14px 14px 12px; display: grid; gap: 8px; }
   body.demo .panel { width: 340px; margin: 20px auto; border-radius: 22px; background: rgba(30,32,44,.72); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+  body.demo.embed { background: transparent; min-height: 0; }
+  body.demo.embed .panel { margin: 0; box-shadow: none; background: rgba(28,30,42,.5); }
   .num { font-variant-numeric: tabular-nums; }
 
   header { display: flex; align-items: flex-start; gap: 10px; padding: 0 2px 2px; }
@@ -74,28 +76,53 @@
   .pill.warn { background: rgba(251,191,36,.18); }
   .pill.bad { background: rgba(248,113,113,.2); }
   .loading { opacity: .45; }
+
+  /* ---------- customize ---------- */
+  .rings { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+  header .edit { order: 2; align-self: flex-start; width: 24px; height: 24px; border-radius: 12px; display: grid; place-items: center; background: var(--faint); color: var(--text); opacity: .3; transition: opacity .15s; flex: none; }
+  header .edit:hover, .panel:hover header .edit { opacity: .9; }
+  body.custom header .edit { display: none; }
+  .custbar { display: none; align-items: center; gap: 6px; padding: 7px 8px 7px 10px; border-radius: 12px; background: rgba(96,165,250,.16); font-size: 11px; }
+  .custbar span { flex: 1; color: var(--text); }
+  .custbar button { padding: 3px 9px; border-radius: 8px; background: var(--faint); font-size: 11px; font-weight: 600; }
+  .custbar button.primary { background: #3b82f6; color: #fff; }
+  body.custom .custbar { display: flex; }
+  [data-part].off { display: none; }
+  body.custom [data-part] { position: relative; cursor: pointer; box-shadow: 0 0 0 1px rgba(255,255,255,.16); border-radius: 14px; }
+  body.custom [data-part]:hover { box-shadow: 0 0 0 1.5px rgba(96,165,250,.8); }
+  body.custom [data-part].off { display: grid; opacity: .32; }
+  body.custom section[data-part].off { display: block; }
+  body.custom .clock[data-part].off { display: block; }
+  .tg { display: none; position: absolute; top: -6px; right: -6px; box-shadow: 0 1px 4px rgba(0,0,0,.4); width: 18px; height: 18px; border-radius: 9px; place-items: center; background: #3b82f6; color: #fff; z-index: 2; }
+  .tg svg, .ring .tg svg { width: 10px; height: 10px; transform: none; }
+  .off > .tg { background: #5b6170; }
+  body.custom .tg { display: grid; }
+  body:not(.custom) .rings:not(:has(.ring:not(.off))) { display: none; }
 </style>
 </head>
 <body>
 <div class="panel loading" id="panel">
   <header>
     <div class="who"><h1 id="name">This Mac</h1><p id="about">Collecting stats…</p></div>
-    <div class="clock"><b id="time" class="num">--:--</b><span id="date"></span></div>
+    <button class="edit" id="edit" title="Customize"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h7M13 4h1M2 12h1M7 12h7"/><circle cx="11" cy="4" r="2"/><circle cx="5" cy="12" r="2"/></svg></button>
+    <div class="clock" data-part="clock" data-name="Clock"><b id="time" class="num">--:--</b><span id="date"></span></div>
   </header>
+  <div class="custbar"><span>Click any part to show or hide it</span><button id="reset">Show all</button><button id="done" class="primary">Done</button></div>
 
   <div class="rings">
-    <div class="ring" id="rCpu"></div>
-    <div class="ring" id="rMem"></div>
-    <div class="ring" id="rBat"></div>
+    <div class="ring" id="rCpu" data-part="rCpu" data-name="CPU ring"></div>
+    <div class="ring" id="rMem" data-part="rMem" data-name="Memory ring"></div>
+    <div class="ring" id="rBat" data-part="rBat" data-name="Battery ring"></div>
   </div>
 
-  <section class="card">
+  <section class="card" data-part="cpu">
     <h2>Processor <span class="r num" id="load"></span></h2>
     <svg class="spark" id="cpuSpark" viewBox="0 0 300 44" preserveAspectRatio="none"></svg>
     <div class="legend"><span><i style="background:var(--cpu1)"></i>User <b class="num" id="cUser">0%</b></span><span><i style="background:var(--cpu2)"></i>System <b class="num" id="cSys">0%</b></span><span id="therm"></span></div>
   </section>
 
-  <section class="card">
+  <section class="card" data-part="net">
     <h2>Network <span class="r num" id="ip"></span></h2>
     <div class="rates">
       <div class="rate"><b class="num"><span class="arrow" style="color:var(--down)">↓</span><span id="rx">0 KB/s</span></b><br><span>Download · <span class="num" id="rxTot"></span> total</span></div>
@@ -104,9 +131,9 @@
     <svg class="spark" id="netSpark" viewBox="0 0 300 44" preserveAspectRatio="none" style="height:26px"></svg>
   </section>
 
-  <section class="card"><h2>Storage</h2><div id="disks"></div></section>
+  <section class="card" data-part="disk"><h2>Storage</h2><div id="disks"></div></section>
 
-  <section class="card">
+  <section class="card" data-part="bat">
     <h2>Battery <span class="r" id="batState"></span></h2>
     <div class="stats">
       <div><b class="num" id="bHealth">–</b><span>Health</span></div>
@@ -116,7 +143,7 @@
     </div>
   </section>
 
-  <section class="card"><h2>Top processes <span class="r">CPU</span></h2><ul class="procs" id="procs"></ul></section>
+  <section class="card" data-part="procs"><h2>Top processes <span class="r">CPU</span></h2><ul class="procs" id="procs"></ul></section>
 </div>
 
 <script>
@@ -302,6 +329,44 @@ window.feed = function (kind, raw) {
   catch (e) { $('about').textContent = 'Error: ' + e.message; }
 };
 
+// ---------- customize: click parts of the panel to show or hide them ----------
+// Glance injects window.GLANCE_HIDDEN (saved choices) and receives messages back.
+const ON = '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+const OFF = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+function post(msg) {
+  try { window.webkit.messageHandlers.glance.postMessage(JSON.stringify(msg)); }
+  catch (e) {}                                  // not inside Glance (browser preview)
+}
+const parts = [...document.querySelectorAll('[data-part]')];
+function hiddenList() { return parts.filter(el => el.classList.contains('off')).map(el => el.dataset.part); }
+function mark(el) { el.querySelector(':scope > .tg').innerHTML = el.classList.contains('off') ? OFF : ON; el.title = (el.classList.contains('off') ? 'Show ' : 'Hide ') + (el.dataset.name || el.querySelector('h2')?.firstChild.textContent.trim() || ''); }
+const saved = window.GLANCE_HIDDEN || [];
+for (const el of parts) {
+  const t = document.createElement('i'); t.className = 'tg'; el.appendChild(t);
+  if (saved.includes(el.dataset.part)) el.classList.add('off');
+  mark(el);
+  el.addEventListener('click', e => {
+    if (!document.body.classList.contains('custom')) return;
+    e.stopPropagation(); el.classList.toggle('off'); mark(el);
+  });
+}
+function customize(on) {
+  document.body.classList.toggle('custom', on);
+  if (!on) post({ type: 'hidden', hidden: hiddenList() });
+  else post({ type: 'customize' });
+}
+window.customize = customize;
+$('edit').addEventListener('click', () => customize(true));
+$('done').addEventListener('click', () => customize(false));
+$('reset').addEventListener('click', () => { for (const el of parts) { el.classList.remove('off'); mark(el); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Enter') customize(false); });
+// Tell Glance how tall the panel is, so the window fits it.
+let lastH = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil($('panel').getBoundingClientRect().height);
+  if (h !== lastH) { lastH = h; post({ type: 'height', h }); }
+}).observe($('panel'));
+
 // Demo mode for previewing in a browser: widget.html?demo
 if (location.search.includes('demo') || location.protocol === 'data:') {
   document.body.classList.add('demo');
@@ -310,9 +375,16 @@ if (location.search.includes('demo') || location.protocol === 'data:') {
   const fake = () => {
     t++; rx += 2e5 + Math.random() * 1.5e6 * (Math.sin(t / 5) + 1); tx += 2e4 + Math.random() * 2e5;
     const u = 15 + 20 * Math.abs(Math.sin(t / 7)) + Math.random() * 8, s = 6 + Math.random() * 6;
-    window.feed('fast', `##cpu\nCPU usage: ${u.toFixed(2)}% user, ${s.toFixed(2)}% sys, 70% idle\n##sysctl\nvm.loadavg: { 2.17 2.21 2.42 }\nvm.swapusage: total = 1024.00M  used = 513.75M  free = 510.25M  (encrypted)\nkern.boottime: { sec = ${Math.floor(Date.now() / 1000 - 185000)}, usec = 5 }\nhw.memsize: 8589934592\nhw.physicalcpu: 2\nhw.ncpu: 4\nhw.model: MacBookAir7,2\n##vm\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages wired down:      520000.\nAnonymous pages:      900000.\nPages purgeable:      20000.\nPages occupied by compressor:      260000.\n##net\nName Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#5> aa:bb:cc:dd:ee:ff 1 0 ${Math.round(rx)} 1 0 ${Math.round(tx)} 0\n##ps\n  15.1  72528 WindowServer\n  9.9  90432 Claude Helper\n  6.7 257928 claude\n  3.8 637952 Claude Helper (Renderer)\n  1.2 120000 Safari`);
+    window.feed('fast', `##cpu\nCPU usage: ${u.toFixed(2)}% user, ${s.toFixed(2)}% sys, 70% idle\n##sysctl\nvm.loadavg: { 2.17 2.21 2.42 }\nvm.swapusage: total = 1024.00M  used = 513.75M  free = 510.25M  (encrypted)\nkern.boottime: { sec = ${Math.floor(Date.now() / 1000 - 185000)}, usec = 5 }\nhw.memsize: 8589934592\nhw.physicalcpu: 2\nhw.ncpu: 4\nhw.model: MacBookAir7,2\n##vm\nMach Virtual Memory Statistics: (page size of 4096 bytes)\nPages wired down:      520000.\nAnonymous pages:      900000.\nPages purgeable:      20000.\nPages occupied by compressor:      260000.\n##net\nName Mtu Network Address Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll\nen0 1500 <Link#5> aa:bb:cc:dd:ee:ff 1 0 ${Math.round(rx)} 1 0 ${Math.round(tx)} 0\n##ps\n  15.1  72528 WindowServer\n  9.9 412032 Safari\n  6.7 257928 Xcode\n  3.8 637952 Photos\n  1.2 120000 Music`);
   };
-  fake(); setInterval(fake, 1500);
+  // widget.html?demo&embed: transparent page with graphs already filled, for screenshots and promo images
+  if (location.search.includes('embed')) {
+    document.body.classList.add('embed');
+    for (let i = 0; i < 70; i++) { if (lastNet) lastNet.t -= 1500; fake(); }
+  } else fake();
+  setInterval(fake, 1500);
+  // &custom: show customize mode, with a couple of parts switched off (for promo images)
+  if (location.search.includes('custom')) { for (const k of ['rBat', 'net']) { const el = document.querySelector(`[data-part=${k}]`); el.classList.add('off'); mark(el); } customize(true); }
 }
 </script>
 </body>

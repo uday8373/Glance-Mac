@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<style>
+  :root {
+    --text: rgba(255,255,255,.94); --muted: rgba(255,255,255,.55); --faint: rgba(255,255,255,.09);
+    --card: rgba(255,255,255,.06);
+    --cpu1:#38bdf8; --cpu2:#818cf8; --mem1:#c084fc; --mem2:#f472b6; --dsk1:#4ade80; --dsk2:#22d3ee;
+    --down:#38bdf8; --up:#f472b6; --warn:#fbbf24; --bad:#f87171; --ok:#4ade80;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: transparent; color: var(--text); font: 12px/1.35 -apple-system, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow: hidden; cursor: default; user-select: none; }
+  body.demo { background: radial-gradient(circle at 20% 10%, #3b4a7a, #141827 60%); min-height: 100vh; }
+  body.demo .panel { width: 340px; margin: 20px auto; border-radius: 22px; background: rgba(30,32,44,.72); box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+  body.demo.embed { background: transparent; min-height: 0; }
+  body.demo.embed .panel { margin: 0; box-shadow: none; background: rgba(28,30,42,.5); }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* Sizes here must match main.js: 14 + 36 + n × (8 + 190) + 12 */
+  .panel { padding: 14px 14px 12px; }
+  header { height: 36px; display: flex; align-items: flex-start; gap: 10px; padding: 0 2px; }
+  header .who { flex: 1; min-width: 0; }
+  header h1 { font: 600 15px/1.2 ui-rounded, -apple-system, sans-serif; letter-spacing: -.01em; }
+  header p { color: var(--muted); font-size: 11px; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .r { color: var(--muted); font-size: 10.5px; text-align: right; padding-top: 3px; }
+
+  .srv { height: 190px; margin-top: 8px; background: var(--card); border-radius: 16px; padding: 10px 12px; overflow: hidden; display: flex; flex-direction: column; gap: 6px; }
+  .sh { display: flex; align-items: center; gap: 7px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(74,222,128,.6); }
+  .dot.bad { background: var(--bad); box-shadow: 0 0 8px rgba(248,113,113,.6); }
+  .dot.warn { background: var(--warn); }
+  .sh b { font: 600 13.5px/1.2 ui-rounded, -apple-system, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sh .pill { margin-left: auto; }
+  .os { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -3px; }
+
+  .mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .m { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .m svg { width: 38px; height: 38px; flex: none; transform: rotate(-90deg); }
+  .m .track { stroke: var(--faint); }
+  .m .val { stroke-linecap: round; }
+  .m .t { min-width: 0; }
+  .m .t b { display: block; font: 650 13px/1.1 ui-rounded, -apple-system, sans-serif; }
+  .m .t span { display: block; font-size: 9.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .spark { width: 100%; height: 22px; display: block; }
+  .row { display: flex; gap: 12px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .row b { color: var(--text); font-weight: 600; }
+  .row .l { margin-left: auto; }
+  .top { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top b { color: var(--text); font-weight: 500; }
+
+  .err { margin-top: 4px; padding: 10px 11px; border-radius: 11px; background: rgba(248,113,113,.1); }
+  .err b { display: block; font-weight: 600; color: #fca5a5; margin-bottom: 3px; }
+  .err span { color: var(--muted); font-size: 10.5px; display: block; }
+  .err code { font: 10px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.75); }
+  .more { margin-top: 8px; text-align: center; color: var(--muted); font-size: 10.5px; }
+
+  .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .pill { font-size: 10px; padding: 1px 7px; border-radius: 9px; background: var(--faint); color: var(--text); font-weight: 600; white-space: nowrap; }
+  .pill.ok { background: rgba(74,222,128,.15); color: #86efac; }
+  .pill.bad { background: rgba(248,113,113,.2); color: #fca5a5; }
+  .pill.warn { background: rgba(251,191,36,.18); color: #fde68a; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <header>
+    <div class="who"><h1>Servers</h1><p id="sum">Connecting…</p></div>
+    <div class="r num" id="upd"></div>
+  </header>
+  <div id="list"></div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const N = 40;                                  // CPU history samples per server
+const state = {};                              // per server: last samples and history
+
+function bytes(n, d = 1) { if (!isFinite(n)) return '–'; const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']; let i = 0; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; } return n.toFixed(i && n < 100 ? d : 0) + ' ' + u[i]; }
+function dur(s) { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
+function sections(lines) { const o = {}; let cur = null; for (const l of lines) { const m = l.match(/^##(\w+)$/); if (m) cur = o[m[1]] = []; else if (cur) cur.push(l); } return o; }
+function pct(n) { return isFinite(n) ? Math.round(n) + '%' : '–'; }
+function hm(t) { const d = new Date(t * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+// "09:00" today, otherwise "Dec 9, 09:00".
+function when(t) { const d = new Date(t * 1000); return d.toDateString() === new Date().toDateString() ? hm(t) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + hm(t); }
+let maxAge = 90, last = null;
+
+// Explain SSH failures in plain words.
+function explain(err) {
+  const e = err || '';
+  if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(e)) return ['Host key not trusted yet', 'Connect once in Terminal to confirm it'];
+  if (/Permission denied/i.test(e)) return ['SSH key not accepted', 'Glance needs key login; passwords are never used'];
+  if (/Could not resolve hostname|nodename nor servname/i.test(e)) return ['Host not found', 'Check the address in your servers file'];
+  if (/timed out/i.test(e)) return ['Not reachable', 'Connection timed out'];
+  if (/Connection refused/i.test(e)) return ['SSH port closed', 'Connection refused'];
+  if (/No route to host|Network is unreachable/i.test(e)) return ['No network route', 'Is this Mac online?'];
+  if (/Invalid server address/i.test(e)) return ['Invalid address', ''];
+  if (!e.trim()) return ['Not a Linux server', 'Glance reads /proc, which only Linux has'];
+  return ['Connection failed', e.trim()];
+}
+
+// ---------- parsing ----------
+function parse(chunk) {
+  const lines = chunk.split('\n'), s = sections(lines), h = s.server || [];
+  const o = { name: h[0] || '?', target: h[1] || '', ok: h[2] === 'ok', stamp: +h[3] || 0, err: h[4] || '' };
+  if (!o.ok) return o;
+  o.host = (s.host || [])[0] || o.name;
+  o.os = ((s.os || [])[0] || (s.kernel || [])[0] || '').replace(/ LTS$/, ' LTS');
+  o.uptime = parseFloat((s.uptime || [])[0]);
+  o.load = ((s.load || [])[0] || '').split(/\s+/).slice(0, 3).map(Number);
+  o.ncpu = parseInt((s.ncpu || [])[0]) || 0;
+  const st = ((s.stat || [])[0] || '').trim().split(/\s+/).slice(1).map(Number);
+  if (st.length >= 4) { const idle = st[3] + (st[4] || 0); o.cpuTot = st.reduce((a, b) => a + (b || 0), 0); o.cpuIdle = idle; }
+  const mem = {}; for (const l of s.mem || []) { const m = l.match(/^(\w+):\s+(\d+)/); if (m) mem[m[1]] = +m[2] * 1024; }
+  o.memTotal = mem.MemTotal; o.memUsed = mem.MemTotal - mem.MemAvailable; o.swapUsed = (mem.SwapTotal || 0) - (mem.SwapFree || 0);
+  o.disks = [];
+  for (const l of (s.df || []).slice(1)) {
+    const p = l.trim().split(/\s+/); if (p.length < 6) continue;
+    const mount = p.slice(5).join(' ');
+    if (/^\/(boot|snap|run|dev|sys|proc)(\/|$)/.test(mount)) continue;
+    o.disks.push({ mount, total: +p[1] * 1024, used: +p[2] * 1024, free: +p[3] * 1024 });
+  }
+  o.disk = o.disks.find(d => d.mount === '/') || o.disks.sort((a, b) => b.total - a.total)[0];
+  const traffic = lines => {
+    let rx = 0, tx = 0;
+    for (const l of lines || []) {
+      const m = l.match(/^\s*([^:\s]+):\s*(.*)$/); if (!m) continue;
+      if (/^(lo|docker|veth|br-|virbr|cni|flannel|cali|vxlan|kube)/.test(m[1])) continue;
+      const f = m[2].trim().split(/\s+/).map(Number); rx += f[0] || 0; tx += f[8] || 0;
+    }
+    return [rx, tx];
+  };
+  [o.rx, o.tx] = traffic(s.net);
+  // Two readings taken during this one check (newer probes): a rate right away,
+  // whatever the schedule.
+  const t1 = parseFloat((s.t1 || [])[0]), t2 = parseFloat((s.t2 || [])[0]);
+  if (s.net2 && t2 > t1) { const [rx2, tx2] = traffic(s.net2); if (rx2 >= o.rx && tx2 >= o.tx) { o.rxr = (rx2 - o.rx) / (t2 - t1); o.txr = (tx2 - o.tx) / (t2 - t1); } }
+  o.procs = [];
+  for (const l of s.top || []) {
+    const c = l.match(/([\d.]+)\s*id/); if (/Cpu/.test(l) && c) { o.cpuTop = 100 - +c[1]; continue; }
+    const p = l.match(/^P\s+([\d.]+)\s+(\S+)\s+(.+)$/); if (p) o.procs.push({ cpu: +p[1], name: p[3] });
+  }
+  return o;
+}
+
+// ---------- drawing ----------
+const C = 2 * Math.PI * 15;
+function ring(v, g1, g2, id) {
+  const p = Math.max(0, Math.min(100, v || 0)), bad = p >= 90;
+  return `<svg viewBox="0 0 38 38"><defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(${g1})"/><stop offset="1" stop-color="var(${g2})"/></linearGradient></defs>
+    <circle class="track" cx="19" cy="19" r="15" fill="none" stroke-width="5"/>
+    <circle class="val" cx="19" cy="19" r="15" fill="none" stroke-width="5" stroke="${bad ? 'var(--bad)' : `url(#${id})`}" stroke-dasharray="${C}" stroke-dashoffset="${isFinite(v) ? C * (1 - p / 100) : C}"/></svg>`;
+}
+function spark(vals) {
+  if (vals.length < 2) return '';
+  const w = 300, h = 22, step = w / (N - 1), off = (N - vals.length) * step;
+  const pts = vals.map((v, i) => `${(off + i * step).toFixed(1)},${(h - 1.5 - Math.min(v, 100) / 100 * (h - 4)).toFixed(1)}`);
+  return `<defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--cpu1)" stop-opacity=".4"/><stop offset="1" stop-color="var(--cpu1)" stop-opacity="0"/></linearGradient></defs>
+    <path d="M${pts.join('L')}L${w},${h}L${off.toFixed(1)},${h}Z" fill="url(#sg)"/><path d="M${pts.join('L')}" fill="none" stroke="var(--cpu1)" stroke-width="1.4"/>`;
+}
+
+function card(o, i) {
+  const k = o.target || o.name, S = state[k] || (state[k] = { hist: [] });
+  if (!o.ok) {
+    const [t, d] = explain(o.err);
+    return `<section class="srv"><div class="sh"><i class="dot bad"></i><b>${esc(o.name)}</b><span class="pill bad">Offline</span></div>
+      <p class="os">${esc(o.target)}${S.seen ? ' · last seen ' + hm(S.seen) : ''}</p>
+      <div class="err"><b>${esc(t)}</b><span>${esc(d)}</span>${/Host key/.test(t) ? `<span style="margin-top:6px"><code>ssh ${esc(o.target)}</code></span>` : ''}</div></section>`;
+  }
+  // CPU: current value from top if available, else from /proc/stat deltas between polls.
+  let cpu = o.cpuTop;
+  const fresh = S.stamp !== o.stamp;
+  if (fresh) {
+    if (!isFinite(cpu) && S.stat && o.cpuTot > S.stat.tot) cpu = 100 * (1 - (o.cpuIdle - S.stat.idle) / (o.cpuTot - S.stat.tot));
+    if (o.rxr !== undefined) { S.rxr = o.rxr; S.txr = o.txr; }
+    else if (S.net && o.stamp > S.stamp && o.rx >= S.net.rx && o.tx >= S.net.tx) { const dt = o.stamp - S.stamp; S.rxr = (o.rx - S.net.rx) / dt; S.txr = (o.tx - S.net.tx) / dt; }
+    S.stat = { tot: o.cpuTot, idle: o.cpuIdle }; S.net = { rx: o.rx, tx: o.tx };
+    if (isFinite(cpu)) { S.cpu = cpu; if (!S.hist.length) for (let j = 0; j < N - 1; j++) S.hist.push(0); S.hist.push(cpu); if (S.hist.length > N) S.hist.shift(); }
+    S.stamp = o.stamp; S.seen = o.stamp;
+  }
+  cpu = S.cpu;
+  const mem = o.memUsed / o.memTotal * 100, d = o.disk, dp = d ? d.used / (d.used + d.free) * 100 : NaN;
+  const stale = Date.now() / 1000 - o.stamp > maxAge;
+  const hot = o.ncpu && o.load[0] > o.ncpu;
+  const dot = stale ? 'warn' : (cpu >= 90 || mem >= 90 || dp >= 90) ? 'warn' : 'ok';
+  const top = o.procs.slice(0, 3).map(p => `<b>${esc(p.name)}</b> ${Math.round(p.cpu)}%`).join(' · ');
+  return `<section class="srv">
+    <div class="sh"><i class="dot ${dot}"></i><b>${esc(o.name)}</b>${stale ? '<span class="pill warn">Stale</span>' : `<span class="pill ok num">up ${dur(o.uptime)}</span>`}</div>
+    <p class="os">${esc(o.os)}${o.ncpu ? ` · ${o.ncpu} vCPU` : ''}${o.host && o.host !== o.name ? ' · ' + esc(o.host) : ''}</p>
+    <div class="mini">
+      <div class="m">${ring(cpu, '--cpu1', '--cpu2', 'c' + i)}<div class="t"><b class="num">${pct(cpu)}</b><span>CPU</span></div></div>
+      <div class="m">${ring(mem, '--mem1', '--mem2', 'm' + i)}<div class="t"><b class="num">${pct(mem)}</b><span class="num">of ${bytes(o.memTotal, 0)}</span></div></div>
+      <div class="m">${ring(dp, '--dsk1', '--dsk2', 'd' + i)}<div class="t"><b class="num">${pct(dp)}</b><span class="num">${d ? 'of ' + bytes(d.used + d.free, 0) : 'Disk'}</span></div></div>
+    </div>
+    <svg class="spark" viewBox="0 0 300 22" preserveAspectRatio="none">${spark(S.hist)}</svg>
+    <div class="row num"><span><span style="color:var(--down)">↓</span> <b>${S.rxr === undefined ? '–' : bytes(S.rxr) + '/s'}</b></span><span><span style="color:var(--up)">↑</span> <b>${S.txr === undefined ? '–' : bytes(S.txr) + '/s'}</b></span>
+      <span class="l">load <b class="${hot ? 'warn' : ''}">${o.load.map(n => isFinite(n) ? n.toFixed(2) : '–').join(' ')}</b></span></div>
+    <div class="top">${top || 'No process data'}</div>
+  </section>`;
+}
+
+// Called by Glance with the collector output; fit = how many cards fit on screen,
+// age = seconds before a server counts as stale, every = the fetch schedule.
+window.feed = function (raw, fit, age, every) {
+  last = [raw, fit, age, every];
+  if (age) maxAge = age;
+  try {
+    const all = raw.split(/^##end$/m).map(c => c.replace(/^\n+/, '')).filter(c => c.startsWith('##server')).map(parse);
+    if (!all.length) { $('sum').textContent = 'No servers'; $('list').innerHTML = ''; return; }
+    const shown = all.slice(0, fit || all.length), up = all.filter(o => o.ok).length;
+    $('list').innerHTML = shown.map(card).join('') + (all.length > shown.length ? `<p class="more">+ ${all.length - shown.length} more (not enough screen space)</p>` : '');
+    $('sum').textContent = `${up} of ${all.length} online`;
+    $('sum').className = up < all.length ? 'warn' : '';
+    $('upd').textContent = 'updated ' + when(Math.max(...all.map(o => o.stamp))) + (every ? ' · ' + every : '');
+  } catch (e) { $('sum').textContent = 'Error: ' + e.message; }
+};
+
+// Glance sends new data only when it changes, so re-draw now and then to keep
+// "Stale" and the date in the header current.
+setInterval(() => { if (last) window.feed(...last); }, 30000);
+
+// Demo mode for previewing in a browser: servers.html?demo (add &embed for promo images)
+if (location.search.includes('demo')) {
+  document.body.classList.add('demo');
+  if (location.search.includes('embed')) document.body.classList.add('embed');
+  let t = 0, rx = 9e11, tx = 4e11, rx2 = 2e11, tx2 = 1e11;
+  const now = () => Math.floor(Date.now() / 1000) + t * 10;
+  const srv = (name, target, os, ncpu, cpu, memA, rxv, txv, procs) => `##server\n${name}\n${target}\nok\n${now()}\n\n##host\n${name}\n##os\n${os}\n##kernel\nLinux 6.8.0\n##uptime\n${1123200 + t * 10} 1\n##load\n${(cpu / 30).toFixed(2)} 0.61 0.55 1/300 1\n##ncpu\n${ncpu}\n##stat\ncpu 1 1 1 1\n##mem\nMemTotal: 8148000 kB\nMemAvailable: ${memA} kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n##df\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 81120000 32400000 48720000 40% /\n##net\nInter-|\n face |bytes\n  eth0: ${rxv} 0 0 0 0 0 0 0 ${txv} 0 0 0 0 0 0 0\n##top\n%Cpu(s): ${cpu.toFixed(1)} us, 1.0 sy, 0.0 ni, ${(100 - cpu).toFixed(1)} id\n${procs}\n##end\n`;
+  const fake = () => {
+    t++; rx += 4e6 + Math.random() * 9e6; tx += 1e6 + Math.random() * 3e6; rx2 += 5e5 + Math.random() * 2e6; tx2 += 2e5 + Math.random() * 6e5;
+    const c1 = 18 + 14 * Math.abs(Math.sin(t / 6)) + Math.random() * 6, c2 = 6 + Math.random() * 5;
+    window.feed(
+      srv('api-prod', 'deploy@api.example.com', 'Ubuntu 24.04.1 LTS', 4, c1, 3900000, rx, tx, 'P 22.4 412m node\nP 9.1 96m nginx\nP 4.0 1.1g postgres') +
+      srv('worker-1', 'worker-1', 'Debian GNU/Linux 12 (bookworm)', 2, c2, 6100000, rx2, tx2, 'P 6.2 220m python3\nP 1.3 48m redis-server') +
+      `##server\nstaging\nstaging.example.com\nerror\n${now()}\nssh: connect to host staging.example.com port 22: Operation timed out\n##end\n`, 3);
+  };
+  if (location.search.includes('embed')) for (let i = 0; i < 40; i++) fake();
+  fake(); setInterval(() => { fake(); }, 2000);
+}
+</script>
+</body>
+</html>
